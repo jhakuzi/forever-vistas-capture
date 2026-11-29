@@ -1,4 +1,5 @@
 -- Run from repository root with Lua 5.1 or later.
+local unpack = table.unpack or unpack
 local frames, screenshots = {}, 0
 local timers = {}
 C_Timer = { After = function(seconds, callback) timers[#timers + 1] = {seconds = seconds, callback = callback} end }
@@ -15,14 +16,21 @@ end
 local methods = {}
 function methods:SetScript(name, fn) self.scripts[name] = fn end
 function methods:RegisterEvent(name) self.events[name] = true end
-function methods:Show() self.shown = true end
-function methods:Hide() self.shown = false end
+function methods:Show()
+    self.shown = true
+    if self.scripts.OnShow then self.scripts.OnShow(self) end
+end
+function methods:Hide()
+    self.shown = false
+    if self.scripts.OnHide then self.scripts.OnHide(self) end
+end
 function methods:IsShown() return self.shown end
 function methods:GetAlpha() return self.alpha or 1 end
 function methods:SetAlpha(alpha) self.alpha = alpha end
 function methods:SetEnabled(enabled) self.enabled = enabled end
 function methods:SetText(text) self.text = text end
 function methods:SetFocus() self.focused = true end
+function methods:ClearFocus() self.focused = false end
 function methods:HighlightText() self.highlighted = true end
 function methods:CreateFontString() return CreateFrame("FontString", nil, self) end
 local noop = function() end
@@ -37,6 +45,50 @@ end
 
 UIParent = CreateFrame("Frame")
 UIParent:Show()
+local captureAction = "FOREVERVISTAS_CAPTURE"
+local captureKeys, savedKeys = {}, {}
+local inCombat, modifier, rejectedKey, failBindingSave
+C_KeyBindings = {GetBindingContextForAction = function(action)
+    assert(action == captureAction)
+    return 7
+end}
+InCombatLockdown = function() return inCombat end
+GetBindingKey = function(action, _, context)
+    assert(action == captureAction and context == 7)
+    return unpack(captureKeys)
+end
+GetBindingAction = function(key, checkOverride, context)
+    assert(checkOverride or context == 7)
+    if key == "W" then return "MOVEFORWARD" end
+    if key == "F9" and checkOverride then return "CLICK OtherAddon:LeftButton" end
+    for _, captureKey in ipairs(captureKeys) do
+        if captureKey == key then return captureAction end
+    end
+    return ""
+end
+GetBindingText = function(key) return key end
+GetConvertedKeyOrButton = function(key) return key end
+IsKeyPressIgnoredForBinding = function(key) return key == "LCTRL" end
+CreateKeyChordStringUsingMetaKeyState = function(key) return (modifier or "") .. key end
+SetBinding = function(key, action, context)
+    assert(context == 7 and key ~= "W" and key ~= "F9")
+    assert(action == nil or action == captureAction)
+    if key == rejectedKey then return false end
+    for index, captureKey in ipairs(captureKeys) do
+        if captureKey == key then
+            table.remove(captureKeys, index)
+            break
+        end
+    end
+    if action then captureKeys[#captureKeys + 1] = key end
+    return true
+end
+GetCurrentBindingSet = function() return 2 end
+SaveBindings = function(bindingSet)
+    assert(bindingSet == 2)
+    if failBindingSave then return false end
+    savedKeys = {unpack(captureKeys)}
+end
 local baseCVars = {
     ObjectSelectionCircle = "1",
     UnitNameOwn = "1",
@@ -208,6 +260,69 @@ local currentWindow
 for _, frame in ipairs(frames) do
     if frame.name == "ForeverVistasCaptureWindow" then currentWindow = frame end
 end
+
+do
+    local keybindButton, listener, bindingEvents, historyEdit
+    for _, frame in ipairs(frames) do
+        if frame.parent == currentWindow then
+            if frame.text == "Set Capture Keybind: Unbound" then keybindButton = frame end
+            if frame.kind == "Frame" then listener = frame end
+            if frame.kind == "EditBox" then historyEdit = frame end
+        end
+        if frame.events.UPDATE_BINDINGS then bindingEvents = frame end
+    end
+    assert(keybindButton and listener and bindingEvents and historyEdit)
+    SlashCmdList.FOREVERVISTAS("")
+    historyEdit:SetFocus()
+    keybindButton.scripts.OnClick()
+    assert(not historyEdit.focused and listener.scripts.OnKeyDown)
+    listener.scripts.OnKeyDown(listener, "LCTRL")
+    assert(#captureKeys == 0 and listener.scripts.OnKeyDown)
+    listener.scripts.OnKeyDown(listener, "W")
+    assert(#captureKeys == 0 and keybindButton.text:find("already assigned"))
+    listener.scripts.OnKeyDown(listener, "F9")
+    assert(#captureKeys == 0 and listener.scripts.OnKeyDown)
+
+    modifier = "CTRL-SHIFT-"
+    listener.scripts.OnKeyDown(listener, "K")
+    modifier = nil
+    assert(savedKeys[1] == "CTRL-SHIFT-K" and not listener.scripts.OnKeyDown)
+    assert(keybindButton.text == "Set Capture Keybind: CTRL-SHIFT-K")
+
+    captureKeys = {"F7", "F8", "F10"}
+    bindingEvents.scripts.OnEvent(bindingEvents, "UPDATE_BINDINGS")
+    assert(keybindButton.text == "Set Capture Keybind: F7")
+    for _, key in ipairs({"F11", "F12"}) do
+        keybindButton.scripts.OnClick()
+        listener.scripts.OnKeyDown(listener, key)
+        assert(table.concat(savedKeys, ",") == key .. ",F8,F10")
+    end
+
+    keybindButton.scripts.OnClick()
+    rejectedKey = "P"
+    listener.scripts.OnKeyDown(listener, "P")
+    rejectedKey = nil
+    assert(table.concat(captureKeys, ",") == "F12,F8,F10")
+    failBindingSave = true
+    listener.scripts.OnKeyDown(listener, "P")
+    failBindingSave = false
+    assert(table.concat(captureKeys, ",") == "F12,F8,F10" and savedKeys[1] == "F12")
+    listener.scripts.OnKeyDown(listener, "ESCAPE")
+    assert(not listener.scripts.OnKeyDown and keybindButton.text == "Set Capture Keybind: F12")
+
+    keybindButton.scripts.OnClick()
+    inCombat = true
+    bindingEvents.scripts.OnEvent(bindingEvents, "PLAYER_REGEN_DISABLED")
+    assert(not listener.scripts.OnKeyDown)
+    keybindButton.scripts.OnClick()
+    assert(not listener.scripts.OnKeyDown and keybindButton.text:find("after combat"))
+    inCombat = false
+    bindingEvents.scripts.OnEvent(bindingEvents, "PLAYER_REGEN_ENABLED")
+    keybindButton.scripts.OnClick()
+    SlashCmdList.FOREVERVISTAS("")
+    assert(not listener.scripts.OnKeyDown and not currentWindow.shown)
+end
+
 for _, frame in ipairs(frames) do
     if frame.parent == currentWindow and frame.template == "UIPanelButtonTemplate" and frame.text == "Old  |  2.00, 3.00" then
         oldRow = frame

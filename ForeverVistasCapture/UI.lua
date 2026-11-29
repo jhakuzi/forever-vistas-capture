@@ -1,5 +1,146 @@
 local _, addon = ...
 local window, edit, rows, db, copyWindow, copyEdit, qualityRevertButton
+local keybindButton, keybindListener, bindingEvents
+local listeningForCaptureKey = false
+local captureBindingAction = "FOREVERVISTAS_CAPTURE"
+
+local function captureBindingContext()
+    return C_KeyBindings.GetBindingContextForAction(captureBindingAction)
+end
+
+local function captureBindingKeys(context)
+    return {GetBindingKey(captureBindingAction, nil, context)}
+end
+
+local function refreshCaptureKeybindButton()
+    local primary = GetBindingKey(captureBindingAction, nil, captureBindingContext())
+    local shortcut = primary and (GetBindingText(primary) or primary) or "Unbound"
+    keybindButton:SetText("Set Capture Keybind: " .. shortcut)
+end
+
+local function stopCaptureKeyListening()
+    listeningForCaptureKey = false
+    keybindListener:SetScript("OnKeyDown", nil)
+    refreshCaptureKeybindButton()
+end
+
+local function changeBinding(key, action, context)
+    local ok, changed = pcall(SetBinding, key, action, context)
+    return ok and changed
+end
+
+local function sameBindingKeys(actual, expected)
+    if #actual ~= #expected then return false end
+    for index, key in ipairs(expected) do
+        if actual[index] ~= key then return false end
+    end
+    return true
+end
+
+-- Reinsert the keys in order so replacing the primary keeps any alternate shortcuts.
+local function setCaptureBindingKeys(context, keys)
+    local current = captureBindingKeys(context)
+    if sameBindingKeys(current, keys) then return true end
+    for _, key in ipairs(current) do
+        if not changeBinding(key, nil, context) then return false end
+    end
+    for _, key in ipairs(keys) do
+        if not changeBinding(key, captureBindingAction, context) then return false end
+    end
+
+    return sameBindingKeys(captureBindingKeys(context), keys)
+end
+
+local function assignCaptureKey(key)
+    local context = captureBindingContext()
+    local oldKeys = captureBindingKeys(context)
+    if key == oldKeys[1] then
+        stopCaptureKeyListening()
+        return
+    end
+
+    local conflict = GetBindingAction(key, nil, context)
+    local activeAction = GetBindingAction(key, true)
+    if (conflict and conflict ~= "" and conflict ~= captureBindingAction)
+        or (activeAction and activeAction ~= "" and activeAction ~= captureBindingAction) then
+        keybindButton:SetText("Key already assigned. Try another key or Esc")
+        return
+    end
+
+    local newKeys = {key}
+    local replacesPrimary = true
+    for _, oldKey in ipairs(oldKeys) do
+        if oldKey == key then replacesPrimary = false end
+    end
+    for index, oldKey in ipairs(oldKeys) do
+        if oldKey ~= key and (index > 1 or not replacesPrimary) then
+            newKeys[#newKeys + 1] = oldKey
+        end
+    end
+
+    local bindingSet = GetCurrentBindingSet()
+    local changed = setCaptureBindingKeys(context, newKeys)
+    local saved = false
+    if changed then
+        local ok, result = pcall(SaveBindings, bindingSet)
+        saved = ok and result ~= false
+    end
+    if saved then
+        stopCaptureKeyListening()
+        return
+    end
+
+    local restored = setCaptureBindingKeys(context, oldKeys)
+    if changed and restored then pcall(SaveBindings, bindingSet) end
+    if restored then
+        keybindButton:SetText("Could not save keybind. Try another key or Esc")
+    else
+        stopCaptureKeyListening()
+        keybindButton:SetText("Could not restore keybind. Check WoW settings")
+    end
+end
+
+local function onCaptureKeyInput(_, input)
+    if InCombatLockdown() or input == "ESCAPE" then
+        stopCaptureKeyListening()
+        return
+    end
+    local key = GetConvertedKeyOrButton(input)
+    if not IsKeyPressIgnoredForBinding(key) then
+        assignCaptureKey(CreateKeyChordStringUsingMetaKeyState(key))
+    end
+end
+
+local function startCaptureKeyListening()
+    if listeningForCaptureKey then
+        stopCaptureKeyListening()
+        return
+    end
+    if InCombatLockdown() then
+        keybindButton:SetText("Change the capture keybind after combat")
+        return
+    end
+    edit:ClearFocus()
+    if copyEdit then copyEdit:ClearFocus() end
+    listeningForCaptureKey = true
+    keybindListener:SetScript("OnKeyDown", onCaptureKeyInput)
+    keybindButton:SetText("Press a key or Esc to cancel")
+end
+
+local function registerBindingEvents()
+    if bindingEvents then return end
+    bindingEvents = CreateFrame("Frame")
+    bindingEvents:RegisterEvent("UPDATE_BINDINGS")
+    bindingEvents:RegisterEvent("PLAYER_REGEN_DISABLED")
+    bindingEvents:RegisterEvent("PLAYER_REGEN_ENABLED")
+    bindingEvents:SetScript("OnEvent", function(_, event)
+        if event == "PLAYER_REGEN_DISABLED" then
+            stopCaptureKeyListening()
+        elseif not listeningForCaptureKey then
+            refreshCaptureKeybindButton()
+        end
+    end)
+end
 
 local function createWindow(name, title, width, height)
     local frame = CreateFrame("Frame", name, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
@@ -43,7 +184,10 @@ end
 
 function addon.InitUI(saved)
     db = saved
-    window = createWindow("ForeverVistasCaptureWindow", "Forever Vistas Capture", 500, 280)
+    window = createWindow("ForeverVistasCaptureWindow", "Forever Vistas Capture", 500, 340)
+    keybindListener = CreateFrame("Frame", nil, window)
+    window:SetScript("OnHide", stopCaptureKeyListening)
+    window:SetScript("OnShow", refreshCaptureKeybindButton)
 
     rows = {}
     for i = 1, 5 do
@@ -64,7 +208,7 @@ function addon.InitUI(saved)
 
     local optimizeQualityButton = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
     optimizeQualityButton:SetSize(220, 22)
-    optimizeQualityButton:SetPoint("BOTTOMLEFT", 20, 76)
+    optimizeQualityButton:SetPoint("BOTTOMLEFT", 20, 112)
     optimizeQualityButton:SetText("Optimise Screenshot Quality")
     optimizeQualityButton:SetScript("OnClick", function()
         addon.OptimizeScreenshotQuality()
@@ -73,12 +217,19 @@ function addon.InitUI(saved)
 
     qualityRevertButton = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
     qualityRevertButton:SetSize(220, 22)
-    qualityRevertButton:SetPoint("BOTTOMRIGHT", -20, 76)
+    qualityRevertButton:SetPoint("BOTTOMRIGHT", -20, 112)
     qualityRevertButton:SetText("Revert Screenshot Quality")
     qualityRevertButton:SetScript("OnClick", function()
         addon.RevertScreenshotQuality()
         addon.RefreshScreenshotQualityControls()
     end)
+
+    keybindButton = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
+    keybindButton:SetSize(460, 22)
+    keybindButton:SetPoint("BOTTOMLEFT", 20, 76)
+    keybindButton:SetScript("OnClick", startCaptureKeyListening)
+    refreshCaptureKeybindButton()
+    registerBindingEvents()
 
     local label = window:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     label:SetPoint("BOTTOMLEFT", 20, 47)

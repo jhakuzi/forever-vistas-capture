@@ -9,7 +9,7 @@ Copy the **ForeverVistasCapture** folder into the game's **Interface/AddOns** fo
 - **/fv capture** briefly hides the game UI, overhead names, nameplates, chat bubbles, and the target circle. Your target stays selected and your display settings return after the screenshot. The addon saves the best available location, including the instance ID when available in a dungeon or raid. It still takes the screenshot if no location data is available.
 - **/fv** or the **Addon Compartment** entry opens your five most recent captures. Select one and press **Ctrl+C** in the highlighted field to copy its capture code.
 - In that window, **Optimise Screenshot Quality** sets WoW to save future screenshots as JPEG at quality 10. The setting persists across sessions. **Revert Screenshot Quality** restores the format and quality saved before you first enabled the optimisation.
-- In **Key Bindings**, assign **Capture Vista** under **Forever Vistas Capture**. There is no default shortcut, and the normal screenshot key is not used by the addon.
+- In the **/fv** window, click **Set Capture Keybind** and press the key or key combination you want to assign. Press **Esc** to cancel. If the key is already assigned to another action, choose a different shortcut. WoW saves the new shortcut in your active keybinding set.
 - After the screenshot completes, the game UI returns and a small box opens with the capture code selected. Press **Ctrl+C** to copy it and **Escape** to close the box.
 
 ## Capture Code Format
