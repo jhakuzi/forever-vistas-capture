@@ -1,5 +1,5 @@
 local _, addon = ...
-local window, edit, rows, db, copyWindow, copyEdit
+local window, edit, rows, db, copyWindow, copyEdit, qualityRevertButton
 
 local function createWindow(name, title, width, height)
     local frame = CreateFrame("Frame", name, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
@@ -43,7 +43,7 @@ end
 
 function addon.InitUI(saved)
     db = saved
-    window = createWindow("ForeverVistasCaptureWindow", "Forever Vistas Capture", 500, 220)
+    window = createWindow("ForeverVistasCaptureWindow", "Forever Vistas Capture", 500, 280)
 
     rows = {}
     for i = 1, 5 do
@@ -62,6 +62,24 @@ function addon.InitUI(saved)
         rows[i] = row
     end
 
+    local optimizeQualityButton = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
+    optimizeQualityButton:SetSize(220, 22)
+    optimizeQualityButton:SetPoint("BOTTOMLEFT", 20, 76)
+    optimizeQualityButton:SetText("Optimise Screenshot Quality")
+    optimizeQualityButton:SetScript("OnClick", function()
+        addon.OptimizeScreenshotQuality()
+        addon.RefreshScreenshotQualityControls()
+    end)
+
+    qualityRevertButton = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
+    qualityRevertButton:SetSize(220, 22)
+    qualityRevertButton:SetPoint("BOTTOMRIGHT", -20, 76)
+    qualityRevertButton:SetText("Revert Screenshot Quality")
+    qualityRevertButton:SetScript("OnClick", function()
+        addon.RevertScreenshotQuality()
+        addon.RefreshScreenshotQualityControls()
+    end)
+
     local label = window:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     label:SetPoint("BOTTOMLEFT", 20, 47)
     label:SetText("Select a capture, then press Ctrl+C:")
@@ -72,6 +90,8 @@ function addon.InitUI(saved)
     edit:SetPoint("BOTTOMRIGHT", -20, 17)
     edit:SetAutoFocus(false)
     edit:SetScript("OnEscapePressed", edit.ClearFocus)
+
+    addon.RefreshScreenshotQualityControls()
 
     copyWindow = createWindow("ForeverVistasCaptureCopyWindow", "Copy capture code", 420, 110)
 
@@ -88,6 +108,15 @@ function addon.InitUI(saved)
 
     addon.Refresh()
     window:Hide()
+end
+
+function addon.RefreshScreenshotQualityControls()
+    if not qualityRevertButton then return end
+    local backup = db and db.screenshotQualityBackup
+    local canRevert = type(backup) == "table"
+        and type(backup.format) == "string"
+        and type(backup.quality) == "string"
+    qualityRevertButton:SetEnabled(canRevert)
 end
 
 function addon.ShowWelcome()

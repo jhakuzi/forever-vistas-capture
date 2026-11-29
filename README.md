@@ -6,10 +6,11 @@ A small WoW: Forever addon that takes a screenshot and remembers the zone-map po
 
 Copy the **ForeverVistasCapture** folder into the game's **Interface/AddOns** folder, then type **/reload** in-game. You're good to go.
 
-- **/fv capture** takes a normal screenshot and saves the best available location as a recent capture. In a dungeon or raid it records the instance ID when available; if location data is unavailable it still takes the screenshot.
+- **/fv capture** briefly hides the game UI, overhead names, nameplates, chat bubbles, and the target circle. Your target stays selected and your display settings return after the screenshot. The addon saves the best available location, including the instance ID when available in a dungeon or raid. It still takes the screenshot if no location data is available.
 - **/fv** or the **Addon Compartment** entry opens your five most recent captures. Select one and press **Ctrl+C** in the highlighted field to copy its capture code.
+- In that window, **Optimise Screenshot Quality** sets WoW to save future screenshots as JPEG at quality 10. The setting persists across sessions. **Revert Screenshot Quality** restores the format and quality saved before you first enabled the optimisation.
 - In **Key Bindings**, assign **Capture Vista** under **Forever Vistas Capture**. There is no default shortcut, and the normal screenshot key is not used by the addon.
-- After a capture's screenshot completes, a small box opens with the capture code selected; press **Ctrl+C** to copy it and **Escape** to close the box.
+- After the screenshot completes, the game UI returns and a small box opens with the capture code selected. Press **Ctrl+C** to copy it and **Escape** to close the box.
 
 ## Capture Code Format
 

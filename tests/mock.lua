@@ -1,13 +1,26 @@
 -- Run from repository root with Lua 5.1 or later.
 local frames, screenshots = {}, 0
 local timers = {}
-C_Timer = { After = function(seconds, callback) assert(seconds == 5); timers[#timers + 1] = callback end }
+C_Timer = { After = function(seconds, callback) timers[#timers + 1] = {seconds = seconds, callback = callback} end }
+local function runTimer(seconds)
+    for _, timer in ipairs(timers) do
+        if not timer.ran and timer.seconds == seconds then
+            timer.ran = true
+            timer.callback()
+            return
+        end
+    end
+    error("no pending timer for " .. seconds .. " seconds")
+end
 local methods = {}
 function methods:SetScript(name, fn) self.scripts[name] = fn end
 function methods:RegisterEvent(name) self.events[name] = true end
 function methods:Show() self.shown = true end
 function methods:Hide() self.shown = false end
 function methods:IsShown() return self.shown end
+function methods:GetAlpha() return self.alpha or 1 end
+function methods:SetAlpha(alpha) self.alpha = alpha end
+function methods:SetEnabled(enabled) self.enabled = enabled end
 function methods:SetText(text) self.text = text end
 function methods:SetFocus() self.focused = true end
 function methods:HighlightText() self.highlighted = true end
@@ -16,13 +29,88 @@ local noop = function() end
 local mt = {__index = function(_, k) return methods[k] or noop end}
 
 function CreateFrame(kind, name, parent, template)
-    local frame = setmetatable({scripts = {}, events = {}, kind = kind, name = name, parent = parent, template = template}, mt)
+    local frame = setmetatable({scripts = {}, events = {}, kind = kind, name = name, parent = parent, template = template, alpha = 1, enabled = true}, mt)
     if template == "BasicFrameTemplateWithInset" then frame.TitleText = CreateFrame("FontString") end
     frames[#frames + 1] = frame
     return frame
 end
 
 UIParent = CreateFrame("Frame")
+UIParent:Show()
+local baseCVars = {
+    ObjectSelectionCircle = "1",
+    UnitNameOwn = "1",
+    UnitNameNPC = "1",
+    UnitNameHostleNPC = "1",
+    UnitNameForceHideMinus = "0",
+    nameplateShowAll = "1",
+    nameplateShowEnemies = "1",
+    nameplateShowFriendlyPlayers = "1",
+    nameplateShowFriendlyNpcs = "1",
+    nameplateShowSelf = "1",
+    nameplateShowEnemyPets = "1",
+    SoftTargetIconInteract = "1",
+    SoftTargetIconGameObject = "1",
+    SoftTargetNameplateEnemy = "1",
+    chatBubbles = "1",
+    chatBubblesParty = "1",
+    ShowQuestUnitCircles = "1",
+    findYourselfInRaid = "1",
+    targetHighlightAlwaysShown = "1",
+}
+local temporaryCVars = {}
+local persistedCVars = {screenshotFormat = "png", screenshotQuality = "3"}
+local secureCVars = {
+    nameplateShowEnemyGuardians = true,
+    nameplateShowEnemyMinions = true,
+    nameplateShowEnemyPets = true,
+    nameplateShowEnemyTotems = true,
+    nameplateShowFriendlyPlayerGuardians = true,
+    nameplateShowFriendlyPlayerMinions = true,
+    nameplateShowFriendlyPlayerPets = true,
+    nameplateShowFriendlyPlayerTotems = true,
+}
+local failCVarName
+local failPersistentWrites = {}
+local gamepadEnabled = false
+local function setGamepadMode(enabled)
+    gamepadEnabled = enabled
+    local gamepadCVars = {
+        SoftTargetIconEnemy = "0",
+        SoftTargetIconFriend = "0",
+        SoftTargetIconInteract = "1",
+        SoftTargetIconGameObject = "1",
+        SoftTargetNameplateEnemy = "0",
+        SoftTargetNameplateInteract = "0",
+        SoftTargetTooltipEnemy = "0",
+        SoftTargetTooltipFriend = "0",
+    }
+    for name, value in pairs(gamepadCVars) do
+        temporaryCVars[name] = enabled and value or nil
+    end
+end
+local function currentCVar(name)
+    if persistedCVars[name] then return persistedCVars[name] end
+    return temporaryCVars[name] or baseCVars[name] or "1"
+end
+C_CVar = {
+    GetCVar = function(name) return currentCVar(name) end,
+    GetCVarInfo = function(name)
+        return currentCVar(name), "0", false, false, false, secureCVars[name] or false, false
+    end,
+    SetTempCVar = function(name, value)
+        if name == failCVarName then return false end
+        temporaryCVars[name] = value
+        return true
+    end,
+    RemoveTempCVar = function(name) temporaryCVars[name] = nil end,
+    SetCVar = function(name, value)
+        if failPersistentWrites[name .. ":" .. value] then return false end
+        persistedCVars[name] = value
+        return true
+    end,
+}
+InputUtil = {IsGamepadUIEnabled = function() return gamepadEnabled end}
 SlashCmdList = {}
 GetRealZoneText = function() return "Test zone" end
 Screenshot = function() screenshots = screenshots + 1 end
@@ -51,67 +139,218 @@ ForeverVistasCaptureDB = {history = {"bad", {mapID = 1, x = 2, y = 3, zone = "Ol
 eventFrame.scripts.OnEvent(eventFrame, "ADDON_LOADED", "ForeverVistasCapture")
 assert(#ForeverVistasCaptureDB.history == 1)
 for _, frame in ipairs(frames) do assert(frame.name ~= "ForeverVistasCaptureWelcome") end
-local oldRow
+local optimizeQualityButton, revertQualityButton
 for _, frame in ipairs(frames) do
-    if frame.template == "UIPanelButtonTemplate" then oldRow = frame; break end
+    if frame.text == "Optimise Screenshot Quality" then optimizeQualityButton = frame end
+    if frame.text == "Revert Screenshot Quality" then revertQualityButton = frame end
+end
+assert(optimizeQualityButton and revertQualityButton and not revertQualityButton.enabled)
+optimizeQualityButton.scripts.OnClick()
+assert(persistedCVars.screenshotFormat == "jpeg" and persistedCVars.screenshotQuality == "10")
+assert(ForeverVistasCaptureDB.screenshotQualityBackup.format == "png")
+assert(ForeverVistasCaptureDB.screenshotQualityBackup.quality == "3" and revertQualityButton.enabled)
+
+persistedCVars.screenshotFormat = "webp"
+persistedCVars.screenshotQuality = "6"
+optimizeQualityButton.scripts.OnClick()
+assert(ForeverVistasCaptureDB.screenshotQualityBackup.format == "png")
+assert(ForeverVistasCaptureDB.screenshotQualityBackup.quality == "3")
+assert(persistedCVars.screenshotFormat == "jpeg" and persistedCVars.screenshotQuality == "10")
+
+eventFrame.scripts.OnEvent(eventFrame, "ADDON_LOADED", "ForeverVistasCapture") -- SavedVariables survive a UI reload.
+for _, frame in ipairs(frames) do
+    if frame.text == "Revert Screenshot Quality" then revertQualityButton = frame end
+end
+assert(revertQualityButton.enabled)
+revertQualityButton.scripts.OnClick()
+assert(persistedCVars.screenshotFormat == "png" and persistedCVars.screenshotQuality == "3")
+assert(ForeverVistasCaptureDB.screenshotQualityBackup == nil and not revertQualityButton.enabled)
+
+persistedCVars.screenshotFormat = "jpg"
+persistedCVars.screenshotQuality = "10"
+optimizeQualityButton.scripts.OnClick()
+assert(ForeverVistasCaptureDB.screenshotQualityBackup.format == "jpg")
+assert(persistedCVars.screenshotFormat == "jpg" and persistedCVars.screenshotQuality == "10")
+revertQualityButton.scripts.OnClick()
+assert(persistedCVars.screenshotFormat == "jpg" and persistedCVars.screenshotQuality == "10")
+persistedCVars.screenshotFormat = "png"
+persistedCVars.screenshotQuality = "3"
+
+failPersistentWrites["screenshotQuality:10"] = true
+optimizeQualityButton.scripts.OnClick()
+assert(persistedCVars.screenshotFormat == "png" and persistedCVars.screenshotQuality == "3")
+assert(ForeverVistasCaptureDB.screenshotQualityBackup == nil and not revertQualityButton.enabled)
+failPersistentWrites["screenshotQuality:10"] = nil
+
+failPersistentWrites["screenshotQuality:10"] = true
+failPersistentWrites["screenshotFormat:png"] = true
+optimizeQualityButton.scripts.OnClick()
+assert(persistedCVars.screenshotFormat == "jpeg" and persistedCVars.screenshotQuality == "3")
+assert(ForeverVistasCaptureDB.screenshotQualityBackup.format == "png" and revertQualityButton.enabled)
+failPersistentWrites["screenshotQuality:10"] = nil
+failPersistentWrites["screenshotFormat:png"] = nil
+revertQualityButton.scripts.OnClick()
+assert(persistedCVars.screenshotFormat == "png" and persistedCVars.screenshotQuality == "3")
+assert(ForeverVistasCaptureDB.screenshotQualityBackup == nil and not revertQualityButton.enabled)
+
+optimizeQualityButton.scripts.OnClick()
+failPersistentWrites["screenshotQuality:3"] = true
+revertQualityButton.scripts.OnClick()
+assert(persistedCVars.screenshotFormat == "jpeg" and persistedCVars.screenshotQuality == "10")
+assert(ForeverVistasCaptureDB.screenshotQualityBackup.format == "png" and revertQualityButton.enabled)
+failPersistentWrites["screenshotQuality:3"] = nil
+revertQualityButton.scripts.OnClick()
+assert(persistedCVars.screenshotFormat == "png" and persistedCVars.screenshotQuality == "3")
+assert(ForeverVistasCaptureDB.screenshotQualityBackup == nil and not revertQualityButton.enabled)
+
+local oldRow
+local currentWindow
+for _, frame in ipairs(frames) do
+    if frame.name == "ForeverVistasCaptureWindow" then currentWindow = frame end
+end
+for _, frame in ipairs(frames) do
+    if frame.parent == currentWindow and frame.template == "UIPanelButtonTemplate" and frame.text == "Old  |  2.00, 3.00" then
+        oldRow = frame
+        break
+    end
 end
 assert(oldRow.text == "Old  |  2.00, 3.00")
 
 SlashCmdList.FOREVERVISTAS("capture")
-assert(screenshots == 1 and #ForeverVistasCaptureDB.history == 2)
+assert(screenshots == 0 and UIParent:GetAlpha() == 0)
+assert(currentCVar("ObjectSelectionCircle") == "0")
+assert(currentCVar("UnitNameHostleNPC") == "0" and currentCVar("UnitNameNPC") == "0")
+assert(currentCVar("nameplateShowEnemies") == "0" and currentCVar("nameplateShowFriendlyPlayers") == "0")
+assert(currentCVar("chatBubbles") == "0" and currentCVar("ShowQuestUnitCircles") == "0")
+assert(currentCVar("findYourselfInRaid") == "0" and currentCVar("targetHighlightAlwaysShown") == "0")
+assert(currentCVar("nameplateShowEnemyPets") == "1") -- This client protects the individual pet setting.
+runTimer(0.2)
+assert(screenshots == 1 and UIParent:GetAlpha() == 0 and #ForeverVistasCaptureDB.history == 2)
 assert(ForeverVistasCaptureDB.history[1].timestamp == 1700000000)
 assert(oldRow.text == "Test zone  |  12.34, 56.78  |  11/14/23 22:13")
+eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
+assert(UIParent:GetAlpha() == 1)
+assert(currentCVar("ObjectSelectionCircle") == "1")
+assert(currentCVar("UnitNameHostleNPC") == "1" and currentCVar("nameplateShowEnemies") == "1")
+assert(currentCVar("chatBubbles") == "1" and currentCVar("ShowQuestUnitCircles") == "1")
+assert(currentCVar("findYourselfInRaid") == "1" and currentCVar("targetHighlightAlwaysShown") == "1")
+
+failCVarName = "UnitNameHostleNPC"
+local screenshotCount = screenshots
+ForeverVistasCapture_Capture()
+assert(screenshots == screenshotCount and UIParent:GetAlpha() == 1)
+assert(currentCVar("ObjectSelectionCircle") == "1" and currentCVar("UnitNameOwn") == "1")
+failCVarName = nil
 
 local row, edit
 local mainWindow, copyWindow, copyEdit
 for _, frame in ipairs(frames) do
-    if not row and frame.template == "UIPanelButtonTemplate" then row = frame end
     if frame.name == "ForeverVistasCaptureWindow" then mainWindow = frame end
+    if not row and frame.parent == mainWindow and frame.template == "UIPanelButtonTemplate" then row = frame end
     if frame.name == "ForeverVistasCaptureCopyWindow" then copyWindow = frame end
     if frame.kind == "EditBox" and frame.parent == mainWindow then edit = frame end
     if frame.kind == "EditBox" and frame.parent == copyWindow then copyEdit = frame end
 end
+copyEdit.scripts.OnEscapePressed()
 assert(not mainWindow.shown and not copyWindow.shown)
+UIParent:SetAlpha(0.6)
 ForeverVistasCapture_Capture()
-assert(screenshots == 1 and not copyWindow.shown)
+assert(screenshots == 1 and UIParent:GetAlpha() == 0 and not copyWindow.shown)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
+assert(UIParent:GetAlpha() == 0)
+runTimer(0.2)
+assert(screenshots == 2 and UIParent:GetAlpha() == 0)
+eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
+assert(UIParent:GetAlpha() == 0.6)
+UIParent:SetAlpha(1)
 assert(copyWindow.shown and copyEdit.text == "FV2:37:12.34:56.78")
 assert(copyEdit.focused and copyEdit.highlighted and not mainWindow.shown)
 row.scripts.OnClick(row)
 assert(edit.text == "FV2:37:12.34:56.78")
 Screenshot = function()
     assert(not copyWindow.shown)
+    assert(currentCVar("UnitNameHostleNPC") == "0")
+    assert(currentCVar("nameplateShowEnemies") == "0" and currentCVar("nameplateShowFriendlyPlayers") == "0")
+    assert(currentCVar("ObjectSelectionCircle") == "0")
     screenshots = screenshots + 1
 end
 ForeverVistasCapture_Capture()
-assert(screenshots == 2 and ForeverVistasCaptureDB.history[1].timestamp == 1700000000)
+runTimer(0.2)
+assert(screenshots == 3 and UIParent:GetAlpha() == 0 and ForeverVistasCaptureDB.history[1].timestamp == 1700000000)
 assert(not copyWindow.shown and not mainWindow.shown)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
+assert(UIParent:GetAlpha() == 1)
 assert(copyWindow.shown and not mainWindow.shown)
-timers[1]() -- An old timeout must not clear a newer capture or close its popup.
+runTimer(5) -- An old timeout must not clear a newer capture or close its popup.
 assert(copyEdit.text == "FV2:37:12.34:56.78" and copyEdit.focused and copyEdit.highlighted)
 copyEdit.scripts.OnEscapePressed()
 assert(not copyWindow.shown)
 Screenshot = function() error("failed") end
 ForeverVistasCapture_Capture()
-assert(not copyWindow.shown and #ForeverVistasCaptureDB.history == 3)
+runTimer(0.2)
+assert(UIParent:GetAlpha() == 1 and not copyWindow.shown and #ForeverVistasCaptureDB.history == 4)
 Screenshot = function() screenshots = screenshots + 1 end
 SlashCmdList.FOREVERVISTAS("capture")
+runTimer(0.2)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_FAILED")
-assert(not copyWindow.shown and #ForeverVistasCaptureDB.history == 4)
+assert(UIParent:GetAlpha() == 1 and not copyWindow.shown and #ForeverVistasCaptureDB.history == 5)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
 assert(not copyWindow.shown)
 SlashCmdList.FOREVERVISTAS("capture")
-local timedOut = timers[#timers]
-timers[2]() -- A stale callback cannot clear the pending capture.
+runTimer(0.2)
+local timedOut
+for _, timer in ipairs(timers) do
+    if not timer.ran and timer.seconds == 5 then timedOut = timer end
+end
+assert(timedOut)
+timers[2].ran = true
+timers[2].callback() -- A stale callback cannot clear the pending capture.
 ForeverVistasCapture_Capture()
-assert(screenshots == 4)
-timedOut()
+assert(screenshots == 5 and UIParent:GetAlpha() == 0)
+timedOut.ran = true
+timedOut.callback()
+assert(UIParent:GetAlpha() == 1)
 ForeverVistasCapture_Capture()
-assert(screenshots == 5 and not copyWindow.shown)
+runTimer(0.2)
+assert(screenshots == 6 and UIParent:GetAlpha() == 0 and not copyWindow.shown)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
+assert(UIParent:GetAlpha() == 0) -- A late completion event must not end a fallback capture.
+runTimer(0.5)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
-assert(not copyWindow.shown)
+assert(UIParent:GetAlpha() == 1 and not copyWindow.shown)
+
+setGamepadMode(true)
+ForeverVistasCapture_Capture()
+assert(currentCVar("SoftTargetIconGameObject") == "0")
+runTimer(0.2)
+runTimer(0.5)
+assert(currentCVar("SoftTargetIconGameObject") == "1")
+assert(currentCVar("SoftTargetIconInteract") == "1")
+setGamepadMode(false)
+
+ForeverVistasCapture_Capture()
+assert(currentCVar("SoftTargetIconGameObject") == "0")
+runTimer(0.2)
+setGamepadMode(true) -- Blizzard's input-mode handler installs its own temporary values.
+runTimer(0.5)
+assert(currentCVar("SoftTargetIconGameObject") == "1")
+assert(currentCVar("SoftTargetIconInteract") == "1")
+setGamepadMode(false)
+
+ForeverVistasCapture_Capture()
+runTimer(0.2)
+eventFrame.scripts.OnEvent(eventFrame, "PLAYER_LOGOUT")
+assert(UIParent:GetAlpha() == 1 and currentCVar("ObjectSelectionCircle") == "1")
+assert(currentCVar("UnitNameHostleNPC") == "1" and currentCVar("nameplateShowEnemies") == "1")
+runTimer(0.5)
+
+UIParent:Hide()
+ForeverVistasCapture_Capture()
+runTimer(0.2)
+assert(not UIParent:IsShown())
+runTimer(0.5)
+assert(not UIParent:IsShown())
+UIParent:Show()
 eventFrame.scripts.OnEvent(eventFrame, "ADDON_LOADED", "ForeverVistasCapture")
 assert(ForeverVistasCaptureDB.history[1].timestamp == 1700000000)
 ForeverVistasCapture_CompartmentClick()
@@ -145,45 +384,61 @@ C_Map.GetPlayerMapPosition = function(id)
 end
 local before = screenshots
 ForeverVistasCapture_Capture()
+runTimer(0.2)
 assert(screenshots == before + 1 and addon.Encode(ForeverVistasCaptureDB.history[1]) == "FV2:1413:12.34:56.78")
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
+runTimer(0.5)
 C_Map.GetMapChildrenInfo = function() return {{mapID=1413, mapType=3, name="Test zone"}, {mapID=1440, mapType=3, name="Test zone"}} end
 GetInstanceInfo = function() return "The Deadmines", "party" end
 before = screenshots
 ForeverVistasCapture_Capture()
+runTimer(0.2)
 assert(screenshots == before + 1 and addon.Encode(ForeverVistasCaptureDB.history[1]) == "FV3:DUNGEON:The%20Deadmines")
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
+runTimer(0.5)
 GetInstanceInfo = function() return "Molten Core", "raid" end
 before = screenshots
 ForeverVistasCapture_Capture()
+runTimer(0.2)
 assert(screenshots == before + 1 and addon.Encode(ForeverVistasCaptureDB.history[1]) == "FV3:RAID:Molten%20Core")
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
+runTimer(0.5)
 GetInstanceInfo = nil
 before = screenshots
 ForeverVistasCapture_Capture()
+runTimer(0.2)
 assert(screenshots == before + 1 and addon.Encode(ForeverVistasCaptureDB.history[1]) == "FV3:UNKNOWN:")
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
+runTimer(0.5)
 C_Map.GetMapChildrenInfo = function() return {} end
 before = screenshots
 ForeverVistasCapture_Capture()
+runTimer(0.2)
 assert(screenshots == before + 1 and addon.Encode(ForeverVistasCaptureDB.history[1]) == "FV3:UNKNOWN:")
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
+runTimer(0.5)
 C_Map.GetMapChildrenInfo = function() return {{mapID=1413, mapType=3, name="Test zone"}} end
 C_Map.GetPlayerMapPosition = function() return nil end
 before = screenshots
 ForeverVistasCapture_Capture()
+runTimer(0.2)
 assert(screenshots == before + 1 and addon.Encode(ForeverVistasCaptureDB.history[1]) == "FV3:UNKNOWN:")
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
+runTimer(0.5)
 C_Map.GetPlayerMapPosition = function() return {GetXY = function() return 1.01, 0.5 end} end
 before = screenshots
 ForeverVistasCapture_Capture()
+runTimer(0.2)
 assert(screenshots == before + 1 and addon.Encode(ForeverVistasCaptureDB.history[1]) == "FV3:UNKNOWN:")
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
+runTimer(0.5)
 C_Map.GetMapChildrenInfo = nil
 before = screenshots
 ForeverVistasCapture_Capture()
+runTimer(0.2)
 assert(screenshots == before + 1 and addon.Encode(ForeverVistasCaptureDB.history[1]) == "FV3:UNKNOWN:")
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
+runTimer(0.5)
 
 -- The eighth GetInstanceInfo result is kept across SavedVariables cleanup.
 ForeverVistasCaptureDB = {history = {
@@ -193,7 +448,9 @@ ForeverVistasCaptureDB = {history = {
 eventFrame.scripts.OnEvent(eventFrame, "ADDON_LOADED", "ForeverVistasCapture")
 GetInstanceInfo = function() return "Die Versunkene Stadt", "party", 1, "Normal", 5, false, false, 2970, 5 end
 ForeverVistasCapture_Capture()
+runTimer(0.2)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
+runTimer(0.5)
 local previousFrameCount = #frames
 eventFrame.scripts.OnEvent(eventFrame, "ADDON_LOADED", "ForeverVistasCapture")
 assert(#ForeverVistasCaptureDB.history == 3)
