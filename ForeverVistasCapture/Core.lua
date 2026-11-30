@@ -441,9 +441,8 @@ function ForeverVistasCapture_Capture()
         return
     end
 
-    local code = addon.Encode(capture.location)
-    if code and type(addon.ShowMarker) == "function" then
-        capture.markerShown = addon.ShowMarker(code) == true
+    if type(addon.ShowMarker) == "function" then
+        capture.markerShown = addon.ShowMarker(capture.location) == true
     else
         capture.markerShown = false
     end

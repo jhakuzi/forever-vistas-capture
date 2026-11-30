@@ -414,9 +414,257 @@ function addon.EncodeQR(text)
     }
 end
 
+-- 14x14 ECC 200 Data Matrix encoder (ISO/IEC 16022) for 16-digit compact payloads.
+-- GF(256) with primitive polynomial 0x12D (301), 8 data codewords + 10 EC codewords.
+local DM_EXP, DM_LOG = {}, {}
+do
+    local x = 1
+    for i = 0, 254 do
+        DM_EXP[i] = x
+        DM_LOG[x] = i
+        x = x * 2
+        if x >= 256 then x = bxor(x, 0x12D) end
+    end
+    for i = 255, 511 do
+        DM_EXP[i] = DM_EXP[i - 255]
+    end
+end
+
+local function dmMul(a, b)
+    if a == 0 or b == 0 then return 0 end
+    return DM_EXP[DM_LOG[a] + DM_LOG[b]]
+end
+
+local DM_RS_POLY
+do
+    local poly = {1}
+    for i = 1, 10 do
+        local nextPoly = {}
+        for j = 1, #poly + 1 do nextPoly[j] = 0 end
+        local root = DM_EXP[i]
+        for j = 1, #poly do
+            nextPoly[j] = bxor(nextPoly[j], poly[j])
+            nextPoly[j + 1] = bxor(nextPoly[j + 1], dmMul(poly[j], root))
+        end
+        poly = nextPoly
+    end
+    DM_RS_POLY = poly
+end
+
+local function dmRsCompute(data)
+    local rem = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+    for i = 1, #data do
+        local factor = bxor(data[i], rem[1])
+        for j = 1, 9 do rem[j] = rem[j + 1] end
+        rem[10] = 0
+        if factor ~= 0 then
+            for j = 1, 10 do
+                rem[j] = bxor(rem[j], dmMul(DM_RS_POLY[j + 1], factor))
+            end
+        end
+    end
+    return rem
+end
+
+local function dmBit(cw, bitPos)
+    return math.floor(cw / (2 ^ bitPos)) % 2
+end
+
+function addon.EncodeCompact(c)
+    if type(c) == "string" then
+        local mapText, xText, yText = c:match("^FV2:(%d+):(%d+%.%d+):(%d+%.%d+)$")
+        if mapText then
+            local id, x, y = tonumber(mapText), tonumber(xText), tonumber(yText)
+            if id and x and y and id >= 0 and id <= 9999 and x >= 0 and x <= 100 and y >= 0 and y <= 100 then
+                local x100 = math.floor(x * 100 + 0.5)
+                local y100 = math.floor(y * 100 + 0.5)
+                if x100 >= 0 and x100 <= 10000 and y100 >= 0 and y100 <= 10000 then
+                    return string.format("70%04d%05d%05d", id, x100, y100)
+                end
+            end
+            return nil
+        end
+        local kind, instText = c:match("^FV4:(%u+):(%d+)$")
+        if kind and instText then
+            local id = tonumber(instText)
+            if id and id >= 1 and id <= 9999 then
+                if kind == "DUNGEON" then return string.format("71%04d0000000000", id) end
+                if kind == "RAID" then return string.format("72%04d0000000000", id) end
+            end
+        end
+        return nil
+    end
+
+    if type(addon.Clean) == "function" then
+        c = addon.Clean(c)
+    end
+    if type(c) ~= "table" then return nil end
+
+    if c.mapID then
+        if c.mapID < 0 or c.mapID > 9999 then return nil end
+        local x100 = math.floor(c.x * 100 + 0.5)
+        local y100 = math.floor(c.y * 100 + 0.5)
+        if x100 < 0 or x100 > 10000 or y100 < 0 or y100 > 10000 then return nil end
+        return string.format("70%04d%05d%05d", c.mapID, x100, y100)
+    end
+    if c.instanceID and c.instanceID >= 1 and c.instanceID <= 9999 then
+        if c.kind == "DUNGEON" then return string.format("71%04d0000000000", c.instanceID) end
+        if c.kind == "RAID" then return string.format("72%04d0000000000", c.instanceID) end
+    end
+    return nil
+end
+
+function addon.EncodeDataMatrix(digits)
+    if type(digits) ~= "string" or #digits ~= 16 or not digits:match("^%d+$") then
+        return nil
+    end
+
+    local codewords = {}
+    for i = 1, 16, 2 do
+        codewords[#codewords + 1] = 130 + tonumber(digits:sub(i, i + 1))
+    end
+    local ec = dmRsCompute(codewords)
+    for i = 1, 10 do
+        codewords[#codewords + 1] = ec[i]
+    end
+
+    -- ISO/IEC 16022 Annex F placement on 12x12 data region.
+    local nrow, ncol = 12, 12
+    local dataGrid = newGrid(nrow, -1)
+
+    local function placeBit(r, c, bitVal)
+        if r < 0 then
+            r = r + nrow
+            c = c + 4 - ((nrow + 4) % 8)
+        end
+        if c < 0 then
+            c = c + ncol
+            r = r + 4 - ((ncol + 4) % 8)
+        end
+        dataGrid[r + 1][c + 1] = bitVal
+    end
+
+    local function utah(r, c, cw)
+        placeBit(r - 2, c - 2, dmBit(cw, 7))
+        placeBit(r - 2, c - 1, dmBit(cw, 6))
+        placeBit(r - 1, c - 2, dmBit(cw, 5))
+        placeBit(r - 1, c - 1, dmBit(cw, 4))
+        placeBit(r - 1, c,     dmBit(cw, 3))
+        placeBit(r,     c - 2, dmBit(cw, 2))
+        placeBit(r,     c - 1, dmBit(cw, 1))
+        placeBit(r,     c,     dmBit(cw, 0))
+    end
+
+    local function corner1(cw)
+        placeBit(nrow - 1, 0,        dmBit(cw, 7))
+        placeBit(nrow - 1, 1,        dmBit(cw, 6))
+        placeBit(nrow - 1, 2,        dmBit(cw, 5))
+        placeBit(0,        ncol - 2, dmBit(cw, 4))
+        placeBit(0,        ncol - 1, dmBit(cw, 3))
+        placeBit(1,        ncol - 1, dmBit(cw, 2))
+        placeBit(2,        ncol - 1, dmBit(cw, 1))
+        placeBit(3,        ncol - 1, dmBit(cw, 0))
+    end
+
+    local function corner2(cw)
+        placeBit(nrow - 3, 0,        dmBit(cw, 7))
+        placeBit(nrow - 2, 0,        dmBit(cw, 6))
+        placeBit(nrow - 1, 0,        dmBit(cw, 5))
+        placeBit(0,        ncol - 4, dmBit(cw, 4))
+        placeBit(0,        ncol - 3, dmBit(cw, 3))
+        placeBit(0,        ncol - 2, dmBit(cw, 2))
+        placeBit(0,        ncol - 1, dmBit(cw, 1))
+        placeBit(1,        ncol - 1, dmBit(cw, 0))
+    end
+
+    local function corner3(cw)
+        placeBit(nrow - 3, 0,        dmBit(cw, 7))
+        placeBit(nrow - 2, 0,        dmBit(cw, 6))
+        placeBit(nrow - 1, 0,        dmBit(cw, 5))
+        placeBit(0,        ncol - 2, dmBit(cw, 4))
+        placeBit(0,        ncol - 1, dmBit(cw, 3))
+        placeBit(1,        ncol - 1, dmBit(cw, 2))
+        placeBit(2,        ncol - 1, dmBit(cw, 1))
+        placeBit(3,        ncol - 1, dmBit(cw, 0))
+    end
+
+    local function corner4(cw)
+        placeBit(nrow - 1, 0,        dmBit(cw, 7))
+        placeBit(nrow - 1, ncol - 1, dmBit(cw, 6))
+        placeBit(0,        ncol - 3, dmBit(cw, 5))
+        placeBit(0,        ncol - 2, dmBit(cw, 4))
+        placeBit(0,        ncol - 1, dmBit(cw, 3))
+        placeBit(1,        ncol - 3, dmBit(cw, 2))
+        placeBit(1,        ncol - 2, dmBit(cw, 1))
+        placeBit(1,        ncol - 1, dmBit(cw, 0))
+    end
+
+    local row, col, idx = 4, 0, 1
+    repeat
+        if row == nrow and col == 0 then
+            corner1(codewords[idx]); idx = idx + 1
+        elseif row == nrow - 2 and col == 0 and (ncol % 4 ~= 0) then
+            corner2(codewords[idx]); idx = idx + 1
+        elseif row == nrow - 2 and col == 0 and (ncol % 8 == 4) then
+            corner3(codewords[idx]); idx = idx + 1
+        elseif row == nrow + 4 and col == 2 and (ncol % 8 == 0) then
+            corner4(codewords[idx]); idx = idx + 1
+        end
+
+        repeat
+            if row < nrow and col >= 0 and dataGrid[row + 1][col + 1] < 0 then
+                utah(row, col, codewords[idx]); idx = idx + 1
+            end
+            row = row - 2
+            col = col + 2
+        until row < 0 or col >= ncol
+        row = row + 1
+        col = col + 3
+
+        repeat
+            if row >= 0 and col < ncol and dataGrid[row + 1][col + 1] < 0 then
+                utah(row, col, codewords[idx]); idx = idx + 1
+            end
+            row = row + 2
+            col = col - 2
+        until row >= nrow or col < 0
+        row = row + 3
+        col = col + 1
+    until row >= nrow and col >= ncol
+
+    if dataGrid[nrow][ncol] < 0 then
+        dataGrid[nrow][ncol] = 1
+        dataGrid[nrow - 1][ncol - 1] = 1
+    end
+
+    -- Wrap 12x12 data region with 14x14 L-finder and alternating clock borders.
+    local size = 14
+    local modules = newGrid(size, 0)
+    for x = 1, size do
+        modules[1][x] = (x % 2 == 1) and 1 or 0
+        modules[size][x] = 1
+    end
+    for y = 1, size do
+        modules[y][1] = 1
+        modules[y][size] = (y % 2 == 0) and 1 or 0
+    end
+    for y = 1, nrow do
+        for x = 1, ncol do
+            modules[y + 1][x + 1] = dataGrid[y][x]
+        end
+    end
+
+    return {
+        format = "datamatrix",
+        size = size,
+        quietZone = 1,
+        modules = modules,
+    }
+end
+
 -- The capture marker sits outside UIParent when the client exposes WorldFrame.
--- Two modules keep the stamp compact while leaving a light margin for the site decoder.
-local QUIET_ZONE = 2
+-- Data Matrix uses 1 quiet-zone module (32x32 px); QR fallback uses 2 quiet-zone modules.
+local QR_QUIET_ZONE = 2
 local MODULE_PX = 2
 local MARKER_ALPHA = 0.30
 local markerFrame
@@ -503,9 +751,17 @@ local function markerIsVisible(frame)
     return true
 end
 
-function addon.ShowMarker(code)
-    local qr = addon.EncodeQR(code)
-    if not qr then
+function addon.ShowMarker(target)
+    local fallbackCode = type(target) == "table" and (type(addon.Encode) == "function" and addon.Encode(target) or nil) or (type(target) == "string" and target or nil)
+    local compact = addon.EncodeCompact(target)
+    local symbol
+    if compact then
+        symbol = addon.EncodeDataMatrix(compact)
+    end
+    if not symbol and fallbackCode then
+        symbol = addon.EncodeQR(fallbackCode)
+    end
+    if not symbol then
         addon.HideMarker()
         return false
     end
@@ -521,30 +777,31 @@ function addon.ShowMarker(code)
             if markerFrame.SetIgnoreParentScale then markerFrame:SetIgnoreParentScale(true) end
         end
 
-        local totalModules = qr.size + QUIET_ZONE * 2
+        local quietZone = symbol.quietZone or QR_QUIET_ZONE
+        local totalModules = symbol.size + quietZone * 2
         local totalPx = totalModules * MODULE_PX
-        local quietPx = QUIET_ZONE * MODULE_PX
-        local qrPx = qr.size * MODULE_PX
+        local quietPx = quietZone * MODULE_PX
+        local symPx = symbol.size * MODULE_PX
 
         if markerFrame.SetScale then markerFrame:SetScale(effectiveMarkerScale(markerFrame)) end
         markerFrame:SetSize(totalPx, totalPx)
         markerFrame:ClearAllPoints()
         markerFrame:SetPoint("BOTTOMRIGHT", 0, 0)
 
-        -- Non-overlapping white quiet zone strips + row-merged light/dark QR runs.
+        -- Non-overlapping white quiet zone strips + row-merged light/dark runs.
         local texIndex = 0
         texIndex = texIndex + 1; placeRect(texIndex, 0, 0, totalPx, quietPx, false)
         texIndex = texIndex + 1; placeRect(texIndex, 0, totalPx - quietPx, totalPx, quietPx, false)
-        texIndex = texIndex + 1; placeRect(texIndex, 0, quietPx, quietPx, qrPx, false)
-        texIndex = texIndex + 1; placeRect(texIndex, totalPx - quietPx, quietPx, quietPx, qrPx, false)
+        texIndex = texIndex + 1; placeRect(texIndex, 0, quietPx, quietPx, symPx, false)
+        texIndex = texIndex + 1; placeRect(texIndex, totalPx - quietPx, quietPx, quietPx, symPx, false)
 
-        for row = 1, qr.size do
-            local line = qr.modules[row]
+        for row = 1, symbol.size do
+            local line = symbol.modules[row]
             local col = 1
-            while col <= qr.size do
+            while col <= symbol.size do
                 local val = line[col]
                 local runEnd = col
-                while runEnd < qr.size and line[runEnd + 1] == val do
+                while runEnd < symbol.size and line[runEnd + 1] == val do
                     runEnd = runEnd + 1
                 end
                 texIndex = texIndex + 1
@@ -564,8 +821,10 @@ function addon.ShowMarker(code)
             markerTextures[i]:Hide()
         end
 
-        markerFrame.code = code
-        markerFrame.qr = qr
+        markerFrame.code = fallbackCode
+        markerFrame.compact = compact
+        markerFrame.format = symbol.format or "qr"
+        markerFrame.qr = symbol
         markerFrame:Show()
         return markerIsVisible(markerFrame)
     end)

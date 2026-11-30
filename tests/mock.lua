@@ -384,7 +384,8 @@ for _, frame in ipairs(frames) do
     if frame.name == "ForeverVistasCaptureMarker" then markerFrame = frame end
 end
 assert(markerFrame and markerFrame:GetParent() == WorldFrame and markerFrame:GetEffectiveAlpha() == 1 and markerFrame.shown and markerFrame.code == "FV2:37:12.34:56.78")
-assert(markerFrame.width == 50 and markerFrame.height == 50)
+assert(markerFrame.format == "datamatrix" and markerFrame.compact == "7000370123405678")
+assert(markerFrame.width == 32 and markerFrame.height == 32)
 local markerTex
 for _, frame in ipairs(frames) do
     if frame.parent == markerFrame and frame.kind == "Texture" then markerTex = frame; break end
@@ -586,6 +587,7 @@ C_Map.GetMapChildrenInfo = function() return {{mapID=1413, mapType=3, name="Test
 GetInstanceInfo = function() return "The Deadmines", "party" end
 before = screenshots
 ForeverVistasCapture_Capture()
+assert(markerFrame.shown and markerFrame.format == "qr" and markerFrame.width == 66 and markerFrame.height == 66)
 runTimer(0.2)
 assert(screenshots == before + 1 and addon.Encode(ForeverVistasCaptureDB.history[1]) == "FV3:DUNGEON:The%20Deadmines")
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
