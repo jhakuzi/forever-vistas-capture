@@ -33,11 +33,17 @@ function methods:SetFocus() self.focused = true end
 function methods:ClearFocus() self.focused = false end
 function methods:HighlightText() self.highlighted = true end
 function methods:CreateFontString() return CreateFrame("FontString", nil, self) end
+function methods:CreateTexture() return CreateFrame("Texture", nil, self) end
+function methods:SetSize(w, h) self.width = w; self.height = h end
+function methods:SetScale(s) self.scale = s end
+function methods:SetColorTexture(r, g, b, a) self.color = {r, g, b, a} end
+function methods:ClearAllPoints() self.points = {} end
+function methods:SetPoint(...) self.points = self.points or {}; self.points[#self.points + 1] = {...} end
 local noop = function() end
 local mt = {__index = function(_, k) return methods[k] or noop end}
 
 function CreateFrame(kind, name, parent, template)
-    local frame = setmetatable({scripts = {}, events = {}, kind = kind, name = name, parent = parent, template = template, alpha = 1, enabled = true}, mt)
+    local frame = setmetatable({scripts = {}, events = {}, points = {}, kind = kind, name = name, parent = parent, template = template, alpha = 1, enabled = true}, mt)
     if template == "BasicFrameTemplateWithInset" then frame.TitleText = CreateFrame("FontString") end
     frames[#frames + 1] = frame
     return frame
@@ -166,10 +172,11 @@ InputUtil = {IsGamepadUIEnabled = function() return gamepadEnabled end}
 SlashCmdList = {}
 GetRealZoneText = function() return "Test zone" end
 Screenshot = function() screenshots = screenshots + 1 end
+GetPhysicalScreenSize = function() return 1920, 1080 end
 time = function() return 1700000000 end
 date = function(format, timestamp)
-    assert(format == "%x %H:%M" and timestamp == 1700000000)
-    return "11/14/23 22:13"
+    assert(format == "%x %H:%M:%S" and type(timestamp) == "number")
+    return "11/14/23 22:13:20"
 end
 C_Map = {
     GetBestMapForUnit = function() return 37 end,
@@ -180,6 +187,7 @@ C_Map = {
 }
 
 local addon = {}
+assert(loadfile("ForeverVistasCapture/QR.lua"))("ForeverVistasCapture", addon)
 assert(loadfile("ForeverVistasCapture/Core.lua"))("ForeverVistasCapture", addon)
 assert(loadfile("ForeverVistasCapture/UI.lua"))("ForeverVistasCapture", addon)
 
@@ -342,8 +350,15 @@ assert(currentCVar("nameplateShowEnemyPets") == "1") -- This client protects the
 runTimer(0.2)
 assert(screenshots == 1 and UIParent:GetAlpha() == 0 and #ForeverVistasCaptureDB.history == 2)
 assert(ForeverVistasCaptureDB.history[1].timestamp == 1700000000)
-assert(oldRow.text == "Test zone  |  12.34, 56.78  |  11/14/23 22:13")
+assert(oldRow.text == "Test zone  |  12.34, 56.78  |  11/14/23 22:13:20")
+local markerFrame
+for _, frame in ipairs(frames) do
+    if frame.name == "ForeverVistasCaptureMarker" then markerFrame = frame end
+end
+assert(markerFrame and rawget(markerFrame, "parent") == nil and markerFrame.shown and markerFrame.code == "FV2:37:12.34:56.78")
+assert(markerFrame.width == 58 and markerFrame.height == 58)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
+assert(not markerFrame.shown)
 assert(UIParent:GetAlpha() == 1)
 assert(currentCVar("ObjectSelectionCircle") == "1")
 assert(currentCVar("UnitNameHostleNPC") == "1" and currentCVar("nameplateShowEnemies") == "1")
@@ -378,37 +393,55 @@ assert(screenshots == 2 and UIParent:GetAlpha() == 0)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
 assert(UIParent:GetAlpha() == 0.6)
 UIParent:SetAlpha(1)
-assert(copyWindow.shown and copyEdit.text == "FV2:37:12.34:56.78")
-assert(copyEdit.focused and copyEdit.highlighted and not mainWindow.shown)
+-- Marked capture does not show the copy popup; manual copy from /fv history still works.
+assert(not copyWindow.shown and not mainWindow.shown and not markerFrame.shown)
 row.scripts.OnClick(row)
 assert(edit.text == "FV2:37:12.34:56.78")
 Screenshot = function()
     assert(not copyWindow.shown)
+    assert(markerFrame and markerFrame.shown)
     assert(currentCVar("UnitNameHostleNPC") == "0")
     assert(currentCVar("nameplateShowEnemies") == "0" and currentCVar("nameplateShowFriendlyPlayers") == "0")
     assert(currentCVar("ObjectSelectionCircle") == "0")
     screenshots = screenshots + 1
 end
 ForeverVistasCapture_Capture()
+assert(markerFrame.shown)
 runTimer(0.2)
 assert(screenshots == 3 and UIParent:GetAlpha() == 0 and ForeverVistasCaptureDB.history[1].timestamp == 1700000000)
 assert(not copyWindow.shown and not mainWindow.shown)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
-assert(UIParent:GetAlpha() == 1)
-assert(copyWindow.shown and not mainWindow.shown)
+assert(UIParent:GetAlpha() == 1 and not markerFrame.shown)
+assert(not copyWindow.shown and not mainWindow.shown)
+
+-- Fallback: when a marker cannot be embedded, the copy popup is still shown.
+local realShowMarker = addon.ShowMarker
+addon.ShowMarker = function() return false end
+Screenshot = function()
+    assert(not markerFrame.shown and not copyWindow.shown)
+    screenshots = screenshots + 1
+end
+ForeverVistasCapture_Capture()
+runTimer(0.2)
+eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
+assert(copyWindow.shown and copyEdit.text == "FV2:37:12.34:56.78")
+assert(copyEdit.focused and copyEdit.highlighted and not mainWindow.shown)
 runTimer(5) -- An old timeout must not clear a newer capture or close its popup.
 assert(copyEdit.text == "FV2:37:12.34:56.78" and copyEdit.focused and copyEdit.highlighted)
 copyEdit.scripts.OnEscapePressed()
 assert(not copyWindow.shown)
+addon.ShowMarker = realShowMarker
 Screenshot = function() error("failed") end
 ForeverVistasCapture_Capture()
+assert(markerFrame.shown)
 runTimer(0.2)
-assert(UIParent:GetAlpha() == 1 and not copyWindow.shown and #ForeverVistasCaptureDB.history == 4)
+assert(UIParent:GetAlpha() == 1 and not markerFrame.shown and not copyWindow.shown and #ForeverVistasCaptureDB.history == 5)
 Screenshot = function() screenshots = screenshots + 1 end
 SlashCmdList.FOREVERVISTAS("capture")
+assert(markerFrame.shown)
 runTimer(0.2)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_FAILED")
-assert(UIParent:GetAlpha() == 1 and not copyWindow.shown and #ForeverVistasCaptureDB.history == 5)
+assert(UIParent:GetAlpha() == 1 and not markerFrame.shown and not copyWindow.shown and #ForeverVistasCaptureDB.history == 6)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
 assert(not copyWindow.shown)
 SlashCmdList.FOREVERVISTAS("capture")
@@ -421,18 +454,18 @@ assert(timedOut)
 timers[2].ran = true
 timers[2].callback() -- A stale callback cannot clear the pending capture.
 ForeverVistasCapture_Capture()
-assert(screenshots == 5 and UIParent:GetAlpha() == 0)
+assert(screenshots == 6 and UIParent:GetAlpha() == 0)
 timedOut.ran = true
 timedOut.callback()
-assert(UIParent:GetAlpha() == 1)
+assert(UIParent:GetAlpha() == 1 and not markerFrame.shown)
 ForeverVistasCapture_Capture()
 runTimer(0.2)
-assert(screenshots == 6 and UIParent:GetAlpha() == 0 and not copyWindow.shown)
+assert(screenshots == 7 and UIParent:GetAlpha() == 0 and not copyWindow.shown)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
 assert(UIParent:GetAlpha() == 0) -- A late completion event must not end a fallback capture.
 runTimer(0.5)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
-assert(UIParent:GetAlpha() == 1 and not copyWindow.shown)
+assert(UIParent:GetAlpha() == 1 and not markerFrame.shown and not copyWindow.shown)
 
 setGamepadMode(true)
 ForeverVistasCapture_Capture()
@@ -454,8 +487,9 @@ setGamepadMode(false)
 
 ForeverVistasCapture_Capture()
 runTimer(0.2)
+assert(markerFrame.shown)
 eventFrame.scripts.OnEvent(eventFrame, "PLAYER_LOGOUT")
-assert(UIParent:GetAlpha() == 1 and currentCVar("ObjectSelectionCircle") == "1")
+assert(UIParent:GetAlpha() == 1 and not markerFrame.shown and currentCVar("ObjectSelectionCircle") == "1")
 assert(currentCVar("UnitNameHostleNPC") == "1" and currentCVar("nameplateShowEnemies") == "1")
 runTimer(0.5)
 

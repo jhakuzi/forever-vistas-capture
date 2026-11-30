@@ -69,9 +69,11 @@ local function captureLocation()
     return addon.Clean({kind="UNKNOWN", name="", zone=name})
 end
 
+local HISTORY_LIMIT = 10
+
 function addon.AddHistory(history, capture)
     table.insert(history, 1, capture)
-    while #history > 5 do table.remove(history) end
+    while #history > HISTORY_LIMIT do table.remove(history) end
 end
 
 local function message(s)
@@ -362,10 +364,13 @@ end
 local function finishCapture(capture, event)
     if pendingCapture ~= capture then return end
     pendingCapture = nil
+    if type(addon.HideMarker) == "function" then addon.HideMarker() end
     restoreCaptureCVars(capture)
     restoreCaptureUI(capture)
     if event == "SCREENSHOT_SUCCEEDED" then
-        addon.ShowCopy(capture.location)
+        if not capture.markerShown then
+            addon.ShowCopy(capture.location)
+        end
     elseif event == "SCREENSHOT_FAILED" then
         message("Screenshot failed; location remains in capture history.")
     end
@@ -408,6 +413,13 @@ function ForeverVistasCapture_Capture()
                 return
             end
         end
+    end
+
+    local code = addon.Encode(capture.location)
+    if code and type(addon.ShowMarker) == "function" then
+        capture.markerShown = addon.ShowMarker(code) == true
+    else
+        capture.markerShown = false
     end
 
     C_Timer.After(screenshotDelay, function()
@@ -463,7 +475,7 @@ events:SetScript("OnEvent", function(_, event, name)
     ForeverVistasCaptureDB = type(ForeverVistasCaptureDB) == "table" and ForeverVistasCaptureDB or {}
     local history = {}
     if type(ForeverVistasCaptureDB.history) == "table" then
-        for i = 1, math.min(#ForeverVistasCaptureDB.history, 5) do
+        for i = 1, math.min(#ForeverVistasCaptureDB.history, HISTORY_LIMIT) do
             local capture = addon.Clean(ForeverVistasCaptureDB.history[i])
             if capture then history[#history + 1] = capture end
         end
