@@ -458,6 +458,50 @@ function addon.HideMarker()
     end
 end
 
+local function markerParent()
+    if type(WorldFrame) == "table" or type(WorldFrame) == "userdata" then
+        return WorldFrame
+    end
+    return nil
+end
+
+local function effectiveMarkerScale(frame)
+    local target = physicalPixelScale()
+    local ignoringScale = false
+    if frame.IsIgnoringParentScale then
+        local ok, val = pcall(frame.IsIgnoringParentScale, frame)
+        ignoringScale = ok and val == true
+    end
+    if not ignoringScale and frame.GetParent then
+        local ok, parent = pcall(frame.GetParent, frame)
+        if ok and parent and parent.GetEffectiveScale then
+            local scaleOK, parentScale = pcall(parent.GetEffectiveScale, parent)
+            if scaleOK and type(parentScale) == "number" and parentScale > 0 then
+                return target / parentScale
+            end
+        end
+    end
+    return target
+end
+
+local function markerIsVisible(frame)
+    if frame.GetEffectiveAlpha then
+        local ok, alpha = pcall(frame.GetEffectiveAlpha, frame)
+        if ok and type(alpha) == "number" and alpha <= 0 then
+            return false
+        end
+    elseif frame.GetParent then
+        local ok, parent = pcall(frame.GetParent, frame)
+        if ok and parent and parent == UIParent and not frame.SetIgnoreParentAlpha and UIParent and UIParent.GetAlpha then
+            local alphaOK, alpha = pcall(UIParent.GetAlpha, UIParent)
+            if alphaOK and type(alpha) == "number" and alpha <= 0 then
+                return false
+            end
+        end
+    end
+    return true
+end
+
 function addon.ShowMarker(code)
     local qr = addon.EncodeQR(code)
     if not qr then
@@ -465,9 +509,9 @@ function addon.ShowMarker(code)
         return false
     end
 
-    local ok = pcall(function()
+    local ok, visible = pcall(function()
         if not markerFrame then
-            markerFrame = CreateFrame("Frame", "ForeverVistasCaptureMarker", nil)
+            markerFrame = CreateFrame("Frame", "ForeverVistasCaptureMarker", markerParent())
             if markerFrame.SetFrameStrata then markerFrame:SetFrameStrata("TOOLTIP") end
             if markerFrame.SetFrameLevel then markerFrame:SetFrameLevel(1000) end
             if markerFrame.SetClampedToScreen then markerFrame:SetClampedToScreen(true) end
@@ -481,7 +525,7 @@ function addon.ShowMarker(code)
         local quietPx = QUIET_ZONE * MODULE_PX
         local qrPx = qr.size * MODULE_PX
 
-        if markerFrame.SetScale then markerFrame:SetScale(physicalPixelScale()) end
+        if markerFrame.SetScale then markerFrame:SetScale(effectiveMarkerScale(markerFrame)) end
         markerFrame:SetSize(totalPx, totalPx)
         markerFrame:ClearAllPoints()
         markerFrame:SetPoint("BOTTOMRIGHT", 0, 0)
@@ -522,9 +566,10 @@ function addon.ShowMarker(code)
         markerFrame.code = code
         markerFrame.qr = qr
         markerFrame:Show()
+        return markerIsVisible(markerFrame)
     end)
 
-    if not ok then
+    if not ok or not visible then
         addon.HideMarker()
         return false
     end

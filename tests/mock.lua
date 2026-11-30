@@ -27,6 +27,26 @@ end
 function methods:IsShown() return self.shown end
 function methods:GetAlpha() return self.alpha or 1 end
 function methods:SetAlpha(alpha) self.alpha = alpha end
+function methods:GetParent() return rawget(self, "parent") end
+function methods:SetIgnoreParentAlpha(ignore) self.ignoreParentAlpha = ignore == true end
+function methods:SetIgnoreParentScale(ignore) self.ignoreParentScale = ignore == true end
+function methods:IsIgnoringParentScale() return rawget(self, "ignoreParentScale") == true end
+function methods:GetEffectiveAlpha()
+    local alpha = self:GetAlpha()
+    local parent = self:GetParent()
+    if parent and rawget(self, "ignoreParentAlpha") ~= true then
+        return alpha * parent:GetEffectiveAlpha()
+    end
+    return alpha
+end
+function methods:GetEffectiveScale()
+    local scale = rawget(self, "scale") or 1
+    local parent = self:GetParent()
+    if parent and rawget(self, "ignoreParentScale") ~= true then
+        return scale * parent:GetEffectiveScale()
+    end
+    return scale
+end
 function methods:SetEnabled(enabled) self.enabled = enabled end
 function methods:SetText(text) self.text = text end
 function methods:SetFocus() self.focused = true end
@@ -49,6 +69,8 @@ function CreateFrame(kind, name, parent, template)
     return frame
 end
 
+WorldFrame = CreateFrame("Frame")
+WorldFrame:Show()
 UIParent = CreateFrame("Frame")
 UIParent:Show()
 local captureAction = "FOREVERVISTAS_CAPTURE"
@@ -355,7 +377,7 @@ local markerFrame
 for _, frame in ipairs(frames) do
     if frame.name == "ForeverVistasCaptureMarker" then markerFrame = frame end
 end
-assert(markerFrame and rawget(markerFrame, "parent") == nil and markerFrame.shown and markerFrame.code == "FV2:37:12.34:56.78")
+assert(markerFrame and markerFrame:GetParent() == WorldFrame and markerFrame:GetEffectiveAlpha() == 1 and markerFrame.shown and markerFrame.code == "FV2:37:12.34:56.78")
 assert(markerFrame.width == 58 and markerFrame.height == 58)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
 assert(not markerFrame.shown)
@@ -616,6 +638,39 @@ end
 for i, expected in ipairs({"FV4:DUNGEON:2970", "FV3:DUNGEON:Die%20Todesminen", "FV2:1429:12.34:56.78"}) do
     historyRows[i].scripts.OnClick(historyRows[i])
     assert(historyEdit.text == expected)
+end
+
+-- If a marker frame inherits alpha 0 (e.g. client parents to UIParent without SetIgnoreParentAlpha),
+-- ShowMarker must hide it and return false so Core falls back to the copy popup.
+do
+    local savedWorldFrame = WorldFrame
+    local savedSetIgnoreParentAlpha = methods.SetIgnoreParentAlpha
+    local savedSetIgnoreParentScale = methods.SetIgnoreParentScale
+    local savedCreateFrame = CreateFrame
+    WorldFrame = nil
+    methods.SetIgnoreParentAlpha = nil
+    methods.SetIgnoreParentScale = nil
+    CreateFrame = function(kind, name, parent, template)
+        -- Simulate current WoW clients parenting nil-parent frames to UIParent.
+        return savedCreateFrame(kind, name, parent or UIParent, template)
+    end
+    local freshAddon = {}
+    assert(loadfile("ForeverVistasCapture/QR.lua"))("ForeverVistasCapture", freshAddon)
+    UIParent:SetAlpha(0)
+    assert(freshAddon.ShowMarker("FV2:1429:12.34:56.78") == false)
+    UIParent:SetAlpha(1)
+    UIParent:SetScale(0.75)
+    assert(freshAddon.ShowMarker("FV2:1429:12.34:56.78") == true)
+    local hiddenMarker = frames[#frames]
+    for i = #frames, 1, -1 do
+        if frames[i].name == "ForeverVistasCaptureMarker" then hiddenMarker = frames[i]; break end
+    end
+    assert(math.abs(hiddenMarker:GetEffectiveScale() - (768 / 1080)) < 1e-6)
+    UIParent:SetScale(1)
+    WorldFrame = savedWorldFrame
+    methods.SetIgnoreParentAlpha = savedSetIgnoreParentAlpha
+    methods.SetIgnoreParentScale = savedSetIgnoreParentScale
+    CreateFrame = savedCreateFrame
 end
 
 print("mock client tests passed")
