@@ -385,6 +385,11 @@ for _, frame in ipairs(frames) do
 end
 assert(markerFrame and markerFrame:GetParent() == WorldFrame and markerFrame:GetEffectiveAlpha() == 1 and markerFrame.shown and markerFrame.code == "FV2:37:12.34:56.78")
 assert(markerFrame.width == 50 and markerFrame.height == 50)
+local markerTex
+for _, frame in ipairs(frames) do
+    if frame.parent == markerFrame and frame.kind == "Texture" then markerTex = frame; break end
+end
+assert(markerTex and markerTex.color and markerTex.color[4] == 0.30)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
 assert(not markerFrame.shown)
 assert(UIParent:GetAlpha() == 1)

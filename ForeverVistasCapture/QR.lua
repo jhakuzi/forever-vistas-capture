@@ -418,7 +418,7 @@ end
 -- Two modules keep the stamp compact while leaving a light margin for the site decoder.
 local QUIET_ZONE = 2
 local MODULE_PX = 2
-local MARKER_ALPHA = 0.35
+local MARKER_ALPHA = 0.30
 local markerFrame
 local markerTextures = {}
 
