@@ -27,24 +27,57 @@ end
 function methods:IsShown() return self.shown end
 function methods:GetAlpha() return self.alpha or 1 end
 function methods:SetAlpha(alpha) self.alpha = alpha end
+function methods:GetParent() return rawget(self, "parent") end
+function methods:SetIgnoreParentAlpha(ignore) self.ignoreParentAlpha = ignore == true end
+function methods:SetIgnoreParentScale(ignore) self.ignoreParentScale = ignore == true end
+function methods:IsIgnoringParentScale() return rawget(self, "ignoreParentScale") == true end
+function methods:GetEffectiveAlpha()
+    local alpha = self:GetAlpha()
+    local parent = self:GetParent()
+    if parent and rawget(self, "ignoreParentAlpha") ~= true then
+        return alpha * parent:GetEffectiveAlpha()
+    end
+    return alpha
+end
+function methods:GetEffectiveScale()
+    local scale = rawget(self, "scale") or 1
+    local parent = self:GetParent()
+    if parent and rawget(self, "ignoreParentScale") ~= true then
+        return scale * parent:GetEffectiveScale()
+    end
+    return scale
+end
 function methods:SetEnabled(enabled) self.enabled = enabled end
 function methods:SetText(text) self.text = text end
 function methods:SetFocus() self.focused = true end
 function methods:ClearFocus() self.focused = false end
 function methods:HighlightText() self.highlighted = true end
 function methods:CreateFontString() return CreateFrame("FontString", nil, self) end
+function methods:CreateTexture() return CreateFrame("Texture", nil, self) end
+function methods:SetSize(w, h) self.width = w; self.height = h end
+function methods:SetScale(s) self.scale = s end
+function methods:SetColorTexture(r, g, b, a) self.color = {r, g, b, a} end
+function methods:ClearAllPoints() self.points = {} end
+function methods:SetPoint(...) self.points = self.points or {}; self.points[#self.points + 1] = {...} end
 local noop = function() end
 local mt = {__index = function(_, k) return methods[k] or noop end}
 
 function CreateFrame(kind, name, parent, template)
-    local frame = setmetatable({scripts = {}, events = {}, kind = kind, name = name, parent = parent, template = template, alpha = 1, enabled = true}, mt)
+    local frame = setmetatable({scripts = {}, events = {}, points = {}, kind = kind, name = name, parent = parent, template = template, alpha = 1, enabled = true}, mt)
     if template == "BasicFrameTemplateWithInset" then frame.TitleText = CreateFrame("FontString") end
     frames[#frames + 1] = frame
     return frame
 end
 
+WorldFrame = CreateFrame("Frame")
+WorldFrame:Show()
 UIParent = CreateFrame("Frame")
 UIParent:Show()
+MinimapCluster = CreateFrame("Frame", "MinimapCluster", UIParent)
+MinimapCluster:Show()
+-- Model native map layers and reparented overlays that can survive UIParent:SetAlpha(0).
+Minimap = CreateFrame("Minimap", "Minimap", WorldFrame)
+Minimap:Show()
 local captureAction = "FOREVERVISTAS_CAPTURE"
 local captureKeys, savedKeys = {}, {}
 local inCombat, modifier, rejectedKey, failBindingSave
@@ -166,10 +199,11 @@ InputUtil = {IsGamepadUIEnabled = function() return gamepadEnabled end}
 SlashCmdList = {}
 GetRealZoneText = function() return "Test zone" end
 Screenshot = function() screenshots = screenshots + 1 end
+GetPhysicalScreenSize = function() return 1920, 1080 end
 time = function() return 1700000000 end
 date = function(format, timestamp)
-    assert(format == "%x %H:%M" and timestamp == 1700000000)
-    return "11/14/23 22:13"
+    assert(format == "%x %H:%M:%S" and type(timestamp) == "number")
+    return "11/14/23 22:13:20"
 end
 C_Map = {
     GetBestMapForUnit = function() return 37 end,
@@ -180,6 +214,7 @@ C_Map = {
 }
 
 local addon = {}
+assert(loadfile("ForeverVistasCapture/QR.lua"))("ForeverVistasCapture", addon)
 assert(loadfile("ForeverVistasCapture/Core.lua"))("ForeverVistasCapture", addon)
 assert(loadfile("ForeverVistasCapture/UI.lua"))("ForeverVistasCapture", addon)
 
@@ -333,6 +368,7 @@ assert(oldRow.text == "Old  |  2.00, 3.00")
 
 SlashCmdList.FOREVERVISTAS("capture")
 assert(screenshots == 0 and UIParent:GetAlpha() == 0)
+assert(not MinimapCluster:IsShown() and not Minimap:IsShown(), "minimap must be hidden even when it ignores UIParent alpha")
 assert(currentCVar("ObjectSelectionCircle") == "0")
 assert(currentCVar("UnitNameHostleNPC") == "0" and currentCVar("UnitNameNPC") == "0")
 assert(currentCVar("nameplateShowEnemies") == "0" and currentCVar("nameplateShowFriendlyPlayers") == "0")
@@ -342,9 +378,23 @@ assert(currentCVar("nameplateShowEnemyPets") == "1") -- This client protects the
 runTimer(0.2)
 assert(screenshots == 1 and UIParent:GetAlpha() == 0 and #ForeverVistasCaptureDB.history == 2)
 assert(ForeverVistasCaptureDB.history[1].timestamp == 1700000000)
-assert(oldRow.text == "Test zone  |  12.34, 56.78  |  11/14/23 22:13")
+assert(oldRow.text == "Test zone  |  12.34, 56.78  |  11/14/23 22:13:20")
+local markerFrame
+for _, frame in ipairs(frames) do
+    if frame.name == "ForeverVistasCaptureMarker" then markerFrame = frame end
+end
+assert(markerFrame and markerFrame:GetParent() == WorldFrame and markerFrame:GetEffectiveAlpha() == 1 and markerFrame.shown and markerFrame.code == "FV2:37:12.34:56.78")
+assert(markerFrame.format == "datamatrix" and markerFrame.compact == "7000370123405678")
+assert(markerFrame.width == 32 and markerFrame.height == 32)
+local markerTex
+for _, frame in ipairs(frames) do
+    if frame.parent == markerFrame and frame.kind == "Texture" then markerTex = frame; break end
+end
+assert(markerTex and markerTex.color and markerTex.color[4] == 0.30)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
+assert(not markerFrame.shown)
 assert(UIParent:GetAlpha() == 1)
+assert(MinimapCluster:IsShown() and Minimap:IsShown())
 assert(currentCVar("ObjectSelectionCircle") == "1")
 assert(currentCVar("UnitNameHostleNPC") == "1" and currentCVar("nameplateShowEnemies") == "1")
 assert(currentCVar("chatBubbles") == "1" and currentCVar("ShowQuestUnitCircles") == "1")
@@ -356,6 +406,13 @@ ForeverVistasCapture_Capture()
 assert(screenshots == screenshotCount and UIParent:GetAlpha() == 1)
 assert(currentCVar("ObjectSelectionCircle") == "1" and currentCVar("UnitNameOwn") == "1")
 failCVarName = nil
+
+Minimap.Hide = function() end
+ForeverVistasCapture_Capture()
+Minimap.Hide = nil
+assert(screenshots == screenshotCount and UIParent:GetAlpha() == 1)
+assert(MinimapCluster:IsShown() and Minimap:IsShown(), "capture cancellation must restore visibility")
+assert(currentCVar("ObjectSelectionCircle") == "1")
 
 local row, edit
 local mainWindow, copyWindow, copyEdit
@@ -378,37 +435,56 @@ assert(screenshots == 2 and UIParent:GetAlpha() == 0)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
 assert(UIParent:GetAlpha() == 0.6)
 UIParent:SetAlpha(1)
-assert(copyWindow.shown and copyEdit.text == "FV2:37:12.34:56.78")
-assert(copyEdit.focused and copyEdit.highlighted and not mainWindow.shown)
+-- Marked capture does not show the copy popup; manual copy from /fv history still works.
+assert(not copyWindow.shown and not mainWindow.shown and not markerFrame.shown)
 row.scripts.OnClick(row)
 assert(edit.text == "FV2:37:12.34:56.78")
 Screenshot = function()
     assert(not copyWindow.shown)
+    assert(markerFrame and markerFrame.shown)
+    assert(not MinimapCluster:IsShown() and not Minimap:IsShown())
     assert(currentCVar("UnitNameHostleNPC") == "0")
     assert(currentCVar("nameplateShowEnemies") == "0" and currentCVar("nameplateShowFriendlyPlayers") == "0")
     assert(currentCVar("ObjectSelectionCircle") == "0")
     screenshots = screenshots + 1
 end
 ForeverVistasCapture_Capture()
+assert(markerFrame.shown)
 runTimer(0.2)
 assert(screenshots == 3 and UIParent:GetAlpha() == 0 and ForeverVistasCaptureDB.history[1].timestamp == 1700000000)
 assert(not copyWindow.shown and not mainWindow.shown)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
-assert(UIParent:GetAlpha() == 1)
-assert(copyWindow.shown and not mainWindow.shown)
+assert(UIParent:GetAlpha() == 1 and not markerFrame.shown)
+assert(not copyWindow.shown and not mainWindow.shown)
+
+-- Fallback: when a marker cannot be embedded, the copy popup is still shown.
+local realShowMarker = addon.ShowMarker
+addon.ShowMarker = function() return false end
+Screenshot = function()
+    assert(not markerFrame.shown and not copyWindow.shown)
+    screenshots = screenshots + 1
+end
+ForeverVistasCapture_Capture()
+runTimer(0.2)
+eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
+assert(copyWindow.shown and copyEdit.text == "FV2:37:12.34:56.78")
+assert(copyEdit.focused and copyEdit.highlighted and not mainWindow.shown)
 runTimer(5) -- An old timeout must not clear a newer capture or close its popup.
 assert(copyEdit.text == "FV2:37:12.34:56.78" and copyEdit.focused and copyEdit.highlighted)
 copyEdit.scripts.OnEscapePressed()
 assert(not copyWindow.shown)
+addon.ShowMarker = realShowMarker
 Screenshot = function() error("failed") end
 ForeverVistasCapture_Capture()
+assert(markerFrame.shown)
 runTimer(0.2)
-assert(UIParent:GetAlpha() == 1 and not copyWindow.shown and #ForeverVistasCaptureDB.history == 4)
+assert(UIParent:GetAlpha() == 1 and not markerFrame.shown and not copyWindow.shown and #ForeverVistasCaptureDB.history == 5)
 Screenshot = function() screenshots = screenshots + 1 end
 SlashCmdList.FOREVERVISTAS("capture")
+assert(markerFrame.shown)
 runTimer(0.2)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_FAILED")
-assert(UIParent:GetAlpha() == 1 and not copyWindow.shown and #ForeverVistasCaptureDB.history == 5)
+assert(UIParent:GetAlpha() == 1 and not markerFrame.shown and not copyWindow.shown and #ForeverVistasCaptureDB.history == 6)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
 assert(not copyWindow.shown)
 SlashCmdList.FOREVERVISTAS("capture")
@@ -421,18 +497,18 @@ assert(timedOut)
 timers[2].ran = true
 timers[2].callback() -- A stale callback cannot clear the pending capture.
 ForeverVistasCapture_Capture()
-assert(screenshots == 5 and UIParent:GetAlpha() == 0)
+assert(screenshots == 6 and UIParent:GetAlpha() == 0)
 timedOut.ran = true
 timedOut.callback()
-assert(UIParent:GetAlpha() == 1)
+assert(UIParent:GetAlpha() == 1 and not markerFrame.shown)
 ForeverVistasCapture_Capture()
 runTimer(0.2)
-assert(screenshots == 6 and UIParent:GetAlpha() == 0 and not copyWindow.shown)
+assert(screenshots == 7 and UIParent:GetAlpha() == 0 and not copyWindow.shown)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
 assert(UIParent:GetAlpha() == 0) -- A late completion event must not end a fallback capture.
 runTimer(0.5)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
-assert(UIParent:GetAlpha() == 1 and not copyWindow.shown)
+assert(UIParent:GetAlpha() == 1 and not markerFrame.shown and not copyWindow.shown)
 
 setGamepadMode(true)
 ForeverVistasCapture_Capture()
@@ -454,18 +530,22 @@ setGamepadMode(false)
 
 ForeverVistasCapture_Capture()
 runTimer(0.2)
+assert(markerFrame.shown)
 eventFrame.scripts.OnEvent(eventFrame, "PLAYER_LOGOUT")
-assert(UIParent:GetAlpha() == 1 and currentCVar("ObjectSelectionCircle") == "1")
+assert(UIParent:GetAlpha() == 1 and not markerFrame.shown and currentCVar("ObjectSelectionCircle") == "1")
+assert(MinimapCluster:IsShown() and Minimap:IsShown())
 assert(currentCVar("UnitNameHostleNPC") == "1" and currentCVar("nameplateShowEnemies") == "1")
 runTimer(0.5)
 
 UIParent:Hide()
+MinimapCluster:Hide()
 ForeverVistasCapture_Capture()
 runTimer(0.2)
-assert(not UIParent:IsShown())
+assert(not UIParent:IsShown() and not MinimapCluster:IsShown() and not Minimap:IsShown())
 runTimer(0.5)
-assert(not UIParent:IsShown())
+assert(not UIParent:IsShown() and not MinimapCluster:IsShown() and Minimap:IsShown())
 UIParent:Show()
+MinimapCluster:Show()
 eventFrame.scripts.OnEvent(eventFrame, "ADDON_LOADED", "ForeverVistasCapture")
 assert(ForeverVistasCaptureDB.history[1].timestamp == 1700000000)
 ForeverVistasCapture_CompartmentClick()
@@ -507,6 +587,7 @@ C_Map.GetMapChildrenInfo = function() return {{mapID=1413, mapType=3, name="Test
 GetInstanceInfo = function() return "The Deadmines", "party" end
 before = screenshots
 ForeverVistasCapture_Capture()
+assert(markerFrame.shown and markerFrame.format == "qr" and markerFrame.width == 66 and markerFrame.height == 66)
 runTimer(0.2)
 assert(screenshots == before + 1 and addon.Encode(ForeverVistasCaptureDB.history[1]) == "FV3:DUNGEON:The%20Deadmines")
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
@@ -582,6 +663,39 @@ end
 for i, expected in ipairs({"FV4:DUNGEON:2970", "FV3:DUNGEON:Die%20Todesminen", "FV2:1429:12.34:56.78"}) do
     historyRows[i].scripts.OnClick(historyRows[i])
     assert(historyEdit.text == expected)
+end
+
+-- If a marker frame inherits alpha 0 (e.g. client parents to UIParent without SetIgnoreParentAlpha),
+-- ShowMarker must hide it and return false so Core falls back to the copy popup.
+do
+    local savedWorldFrame = WorldFrame
+    local savedSetIgnoreParentAlpha = methods.SetIgnoreParentAlpha
+    local savedSetIgnoreParentScale = methods.SetIgnoreParentScale
+    local savedCreateFrame = CreateFrame
+    WorldFrame = nil
+    methods.SetIgnoreParentAlpha = nil
+    methods.SetIgnoreParentScale = nil
+    CreateFrame = function(kind, name, parent, template)
+        -- Simulate current WoW clients parenting nil-parent frames to UIParent.
+        return savedCreateFrame(kind, name, parent or UIParent, template)
+    end
+    local freshAddon = {}
+    assert(loadfile("ForeverVistasCapture/QR.lua"))("ForeverVistasCapture", freshAddon)
+    UIParent:SetAlpha(0)
+    assert(freshAddon.ShowMarker("FV2:1429:12.34:56.78") == false)
+    UIParent:SetAlpha(1)
+    UIParent:SetScale(0.75)
+    assert(freshAddon.ShowMarker("FV2:1429:12.34:56.78") == true)
+    local hiddenMarker = frames[#frames]
+    for i = #frames, 1, -1 do
+        if frames[i].name == "ForeverVistasCaptureMarker" then hiddenMarker = frames[i]; break end
+    end
+    assert(math.abs(hiddenMarker:GetEffectiveScale() - (768 / 1080)) < 1e-6)
+    UIParent:SetScale(1)
+    WorldFrame = savedWorldFrame
+    methods.SetIgnoreParentAlpha = savedSetIgnoreParentAlpha
+    methods.SetIgnoreParentScale = savedSetIgnoreParentScale
+    CreateFrame = savedCreateFrame
 end
 
 print("mock client tests passed")

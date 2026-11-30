@@ -171,7 +171,7 @@ function addon.Refresh()
             local zone = capture.name and capture.name ~= "" and capture.name or (capture.zone ~= "" and capture.zone or "Unknown location")
             local text = capture.x and capture.y and string.format("%s  |  %.2f, %.2f", zone, capture.x, capture.y) or zone
             if capture.timestamp then
-                local ok, timestamp = pcall(date, "%x %H:%M", capture.timestamp)
+                local ok, timestamp = pcall(date, "%x %H:%M:%S", capture.timestamp)
                 if ok and timestamp then text = text .. "  |  " .. timestamp end
             end
             row:SetText(text)
@@ -184,13 +184,13 @@ end
 
 function addon.InitUI(saved)
     db = saved
-    window = createWindow("ForeverVistasCaptureWindow", "Forever Vistas Capture", 500, 340)
+    window = createWindow("ForeverVistasCaptureWindow", "Forever Vistas Capture", 500, 465)
     keybindListener = CreateFrame("Frame", nil, window)
     window:SetScript("OnHide", stopCaptureKeyListening)
     window:SetScript("OnShow", refreshCaptureKeybindButton)
 
     rows = {}
-    for i = 1, 5 do
+    for i = 1, 10 do
         local index = i
         local row = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
         row:SetSize(460, 22)

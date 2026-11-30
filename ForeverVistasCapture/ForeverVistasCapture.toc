@@ -6,5 +6,6 @@
 ## SavedVariables: ForeverVistasCaptureDB
 ## IconTexture: Interface\AddOns\ForeverVistasCapture\media\icon.tga
 ## AddonCompartmentFunc: ForeverVistasCapture_CompartmentClick
+QR.lua
 Core.lua
 UI.lua
