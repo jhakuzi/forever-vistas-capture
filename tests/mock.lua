@@ -73,6 +73,11 @@ WorldFrame = CreateFrame("Frame")
 WorldFrame:Show()
 UIParent = CreateFrame("Frame")
 UIParent:Show()
+MinimapCluster = CreateFrame("Frame", "MinimapCluster", UIParent)
+MinimapCluster:Show()
+-- Model native map layers and reparented overlays that can survive UIParent:SetAlpha(0).
+Minimap = CreateFrame("Minimap", "Minimap", WorldFrame)
+Minimap:Show()
 local captureAction = "FOREVERVISTAS_CAPTURE"
 local captureKeys, savedKeys = {}, {}
 local inCombat, modifier, rejectedKey, failBindingSave
@@ -363,6 +368,7 @@ assert(oldRow.text == "Old  |  2.00, 3.00")
 
 SlashCmdList.FOREVERVISTAS("capture")
 assert(screenshots == 0 and UIParent:GetAlpha() == 0)
+assert(not MinimapCluster:IsShown() and not Minimap:IsShown(), "minimap must be hidden even when it ignores UIParent alpha")
 assert(currentCVar("ObjectSelectionCircle") == "0")
 assert(currentCVar("UnitNameHostleNPC") == "0" and currentCVar("UnitNameNPC") == "0")
 assert(currentCVar("nameplateShowEnemies") == "0" and currentCVar("nameplateShowFriendlyPlayers") == "0")
@@ -378,10 +384,11 @@ for _, frame in ipairs(frames) do
     if frame.name == "ForeverVistasCaptureMarker" then markerFrame = frame end
 end
 assert(markerFrame and markerFrame:GetParent() == WorldFrame and markerFrame:GetEffectiveAlpha() == 1 and markerFrame.shown and markerFrame.code == "FV2:37:12.34:56.78")
-assert(markerFrame.width == 58 and markerFrame.height == 58)
+assert(markerFrame.width == 50 and markerFrame.height == 50)
 eventFrame.scripts.OnEvent(eventFrame, "SCREENSHOT_SUCCEEDED")
 assert(not markerFrame.shown)
 assert(UIParent:GetAlpha() == 1)
+assert(MinimapCluster:IsShown() and Minimap:IsShown())
 assert(currentCVar("ObjectSelectionCircle") == "1")
 assert(currentCVar("UnitNameHostleNPC") == "1" and currentCVar("nameplateShowEnemies") == "1")
 assert(currentCVar("chatBubbles") == "1" and currentCVar("ShowQuestUnitCircles") == "1")
@@ -393,6 +400,13 @@ ForeverVistasCapture_Capture()
 assert(screenshots == screenshotCount and UIParent:GetAlpha() == 1)
 assert(currentCVar("ObjectSelectionCircle") == "1" and currentCVar("UnitNameOwn") == "1")
 failCVarName = nil
+
+Minimap.Hide = function() end
+ForeverVistasCapture_Capture()
+Minimap.Hide = nil
+assert(screenshots == screenshotCount and UIParent:GetAlpha() == 1)
+assert(MinimapCluster:IsShown() and Minimap:IsShown(), "capture cancellation must restore visibility")
+assert(currentCVar("ObjectSelectionCircle") == "1")
 
 local row, edit
 local mainWindow, copyWindow, copyEdit
@@ -422,6 +436,7 @@ assert(edit.text == "FV2:37:12.34:56.78")
 Screenshot = function()
     assert(not copyWindow.shown)
     assert(markerFrame and markerFrame.shown)
+    assert(not MinimapCluster:IsShown() and not Minimap:IsShown())
     assert(currentCVar("UnitNameHostleNPC") == "0")
     assert(currentCVar("nameplateShowEnemies") == "0" and currentCVar("nameplateShowFriendlyPlayers") == "0")
     assert(currentCVar("ObjectSelectionCircle") == "0")
@@ -512,16 +527,19 @@ runTimer(0.2)
 assert(markerFrame.shown)
 eventFrame.scripts.OnEvent(eventFrame, "PLAYER_LOGOUT")
 assert(UIParent:GetAlpha() == 1 and not markerFrame.shown and currentCVar("ObjectSelectionCircle") == "1")
+assert(MinimapCluster:IsShown() and Minimap:IsShown())
 assert(currentCVar("UnitNameHostleNPC") == "1" and currentCVar("nameplateShowEnemies") == "1")
 runTimer(0.5)
 
 UIParent:Hide()
+MinimapCluster:Hide()
 ForeverVistasCapture_Capture()
 runTimer(0.2)
-assert(not UIParent:IsShown())
+assert(not UIParent:IsShown() and not MinimapCluster:IsShown() and not Minimap:IsShown())
 runTimer(0.5)
-assert(not UIParent:IsShown())
+assert(not UIParent:IsShown() and not MinimapCluster:IsShown() and Minimap:IsShown())
 UIParent:Show()
+MinimapCluster:Show()
 eventFrame.scripts.OnEvent(eventFrame, "ADDON_LOADED", "ForeverVistasCapture")
 assert(ForeverVistasCaptureDB.history[1].timestamp == 1700000000)
 ForeverVistasCapture_CompartmentClick()

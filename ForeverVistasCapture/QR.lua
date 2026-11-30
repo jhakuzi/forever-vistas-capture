@@ -414,8 +414,9 @@ function addon.EncodeQR(text)
     }
 end
 
--- Lower-right capture marker frame (parent = nil so UIParent alpha/hide never hides it).
-local QUIET_ZONE = 4
+-- The capture marker sits outside UIParent when the client exposes WorldFrame.
+-- Two modules keep the stamp compact while leaving a light margin for the site decoder.
+local QUIET_ZONE = 2
 local MODULE_PX = 2
 local MARKER_ALPHA = 0.35
 local markerFrame

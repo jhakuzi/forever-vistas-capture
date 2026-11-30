@@ -236,7 +236,27 @@ local screenshotEvents = pcall(function()
     events:RegisterEvent("SCREENSHOT_FAILED")
 end)
 
+local function hideCaptureMinimap(capture)
+    -- Native minimap layers or reparented minimaps can remain visible through a UIParent fade.
+    capture.hiddenMinimapFrames = {}
+    for _, name in ipairs({"MinimapCluster", "Minimap"}) do
+        local frame = _G[name]
+        if frame and frame:IsShown() then
+            pcall(frame.Hide, frame)
+            if frame:IsShown() then return false end
+            table.insert(capture.hiddenMinimapFrames, frame)
+        end
+    end
+    return true
+end
+
 local function restoreCaptureUI(capture)
+    if capture.hiddenMinimapFrames then
+        for i = #capture.hiddenMinimapFrames, 1, -1 do
+            local frame = capture.hiddenMinimapFrames[i]
+            pcall(frame.Show, frame)
+        end
+    end
     if capture.uiAlpha ~= nil then
         pcall(UIParent.SetAlpha, UIParent, capture.uiAlpha)
         capture.uiAlpha = nil
@@ -413,6 +433,12 @@ function ForeverVistasCapture_Capture()
                 return
             end
         end
+    end
+
+    if not hideCaptureMinimap(capture) then
+        finishCapture(capture)
+        message("The minimap could not be hidden; screenshot cancelled.")
+        return
     end
 
     local code = addon.Encode(capture.location)
